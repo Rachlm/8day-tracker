@@ -3236,7 +3236,7 @@ function renderToday() {
   ribbonEl.innerHTML=`<div style="display:grid;grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr));gap:8px;max-width:500px;margin:0 auto;align-items:stretch">
     ${cycHtml||'<div></div>'}
     ${statCell('STREAK',streak,'in a row')}
-    ${statCell('THIS WK',`${wkCount}<sub style="font-size:11px;color:var(--text3);font-weight:600;margin-left:1px">/${Math.max(wkPlan,wkCount)}</sub>`,'done / plan')}
+    ${statCell('THIS WK',`${wkCount}<sub style="font-size:11px;color:var(--text3);font-weight:600;margin-left:1px">/${Math.max(wkPlan,wkCount)}</sub>`,_wkMinSub(wkCount,wkPlan,today))}
     ${statCell('TO GOAL',goalVal,goalSub,true)}
   </div>`;
   kpisEl.innerHTML='';
@@ -5291,7 +5291,14 @@ function cycleFor(dateStr){
   if(c) return c.prog.cyclePattern.map((dt,i)=>({idx:'D'+(i+1),dayType:dt,label:DAY_FULL_NAMES[dt]||dt}));
   return activeCycle();
 }
-function progStep(name){ return /Back Squat|Romanian Deadlift/i.test(name)?5:2.5; }
+// v104: "minimum N" under the weekly count when the active program sets minPerWeek
+function _wkMinSub(done,plan,today){
+  let m=0; try{ m=+(_getActiveCustomProgram(today)?.prog?.minPerWeek)||0; }catch(e){}
+  if(!m) return 'done / plan';
+  m=Math.min(m,Math.max(plan,1));
+  return done>=m?`<span style="color:var(--green)">min ${m} ✓</span>`:`min ${m}`;
+}
+function progStep(name){ return /Back Squat|Romanian Deadlift|Calf Raise/i.test(name)?5:2.5; }
 // Progression rule: when every working set reaches the top of the rep range → add the smallest jump
 function progressionFor(name, prog, dt){
   const meta=prog?.planMeta?.[dt]?.[name]; if(!meta||!meta.maxReps) return null;
@@ -5352,7 +5359,7 @@ function coachTargetHtml(c,ex){
   let main, sub='', cls='';
   if(c.deload){ main=`Deload · ${c.sets} × ${rng}${c.w!=null?' · '+_kgTxt(c,c.w):''}`; sub='same weight, stop 2–3 reps before failure'; cls='dl'; }
   else if(c.first){ main=`Target · ${c.sets} × ${rng} reps`; sub='first time in this program: find a weight you can do for '+m.maxReps; }
-  else if(c.up){ main=`↑ Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`last time ${_kgTxt(c,c.lastW)} hit ${m.maxReps}+ reps, so go up`; cls='up'; }
+  else if(c.up){ main=`↑ Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`last time ${_kgTxt(c,c.lastW)} hit ${m.maxReps}+ reps, so go up · no heavier weight? add reps, lower in 3 s, pause 1 s`; cls='up'; }
   else { main=`Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`stay at this weight and aim for ${m.maxReps} reps on every set`; }
   return `<div class="cz-target ${cls}"><div class="cz-main">${_esc(main)}${prog}</div><div class="cz-sub">${_esc(sub)}</div></div>`;
 }
@@ -5861,7 +5868,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v103';
+const APP_VERSION='v104';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -6988,12 +6995,22 @@ function openEditProgSheet(progId){
 
 function closeNewProgSheet(){document.getElementById('new-prog-sheet').classList.remove('open');}
 
+// v104: the program's own day names come first in the list (before, a custom day showed as the first built-in option)
+function _progDayOpts(){
+  const base=PROG_DAY_OPTIONS.slice(), have=new Set(base.map(o=>o.value)), extra=[];
+  const add=v=>{ if(v&&!have.has(v)){ have.add(v); extra.push({value:v,label:v}); } };
+  const prog=_editingProgId?PROGRAMS.find(p=>p.id===_editingProgId):null;
+  (_newProgDays||[]).forEach(d=>add(d.type));
+  if(prog){ (prog.cyclePattern||[]).forEach(add); Object.keys(prog.plan||{}).forEach(add); }
+  return extra.concat(base);
+}
 function _renderNewProgSheet(nameVal,emojiVal,isEdit){
-  const optHtml=PROG_DAY_OPTIONS.map(o=>`<option value="${o.value}">${o.label}</option>`).join('');
+  const _opts=_progDayOpts();
+  const optHtml=_opts.map(o=>`<option value="${_esc(o.value)}">${_esc(o.label)}</option>`).join('');
   const slotsHtml=_newProgDays.map((d,i)=>`
     <div class="prog-day-slot">
       <div class="prog-day-num">D${i+1}</div>
-      <select class="prog-day-sel" onchange="_updateProgDay(${i},this.value)">${PROG_DAY_OPTIONS.map(o=>`<option value="${o.value}"${o.value===d.type?' selected':''}>${o.label}</option>`).join('')}</select>
+      <select class="prog-day-sel" onchange="_updateProgDay(${i},this.value)">${_opts.map(o=>`<option value="${_esc(o.value)}"${o.value===d.type?' selected':''}>${_esc(o.label)}</option>`).join('')}</select>
       <button onclick="_removeProgDay(${i})" style="background:none;border:none;color:var(--text4);cursor:pointer;font-size:18px;padding:2px 6px;line-height:1;flex-shrink:0">−</button>
     </div>`).join('');
   const colorsHtml=PROG_COLORS.map(c=>`<div class="prog-color-sw${c===_newProgColor?' sel':''}" style="background:${c}" onclick="_selectProgColor('${c}')"></div>`).join('');
