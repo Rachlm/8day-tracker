@@ -617,6 +617,14 @@ body{font-family:var(--fb);background:var(--bg);color:var(--text);font-size:14px
 .v4pill.push{color:var(--push);background:rgba(96,165,250,.13);border-color:rgba(96,165,250,.4)}
 .v4pill.legs{color:var(--legs);background:rgba(251,146,60,.13);border-color:rgba(251,146,60,.4)}
 .v4pill.pull{color:var(--pull);background:rgba(74,222,128,.13);border-color:rgba(74,222,128,.4)}
+.v4pill.push-s{color:#a78bfa;background:rgba(167,139,250,.13);border-color:rgba(167,139,250,.4)}
+.v4pill.legs-h{color:#fbbf24;background:rgba(251,191,36,.13);border-color:rgba(251,191,36,.4)}
+.v4tl-row.push-s .v4tl-bar{background:#a78bfa}.v4tl-row.legs-h .v4tl-bar{background:#fbbf24}
+.pd-colors{display:flex;align-items:center;gap:8px;margin:2px 0 10px;font-size:11px;color:var(--text3);font-family:var(--fm);letter-spacing:.04em;text-transform:uppercase}
+.pd-dot{width:24px;height:24px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+.pd-dot.on{border-color:var(--text);box-shadow:0 0 0 2px var(--bg)}
+.pd-none{font:inherit;font-size:10px;padding:3px 8px;border-radius:8px;border:1px solid var(--border);background:none;color:var(--text3);cursor:pointer}
+.pd-none.on{color:var(--text);border-color:var(--text2)}
 .v4pill.rest{color:var(--text3);background:transparent;border-color:var(--border)}
 .v4pill.amber{color:var(--amber);background:rgba(251,191,36,.13);border-color:rgba(251,191,36,.4)}
 .v4pill.accent{color:var(--accent);background:rgba(212,255,58,.13);border-color:rgba(212,255,58,.5)}
@@ -1561,6 +1569,16 @@ const DAY_DISPLAY = {
 };
 const AB_PROG_NAME = 'Full Body · Strength/Shape · Home Block';
 
+// v103: a colour chosen per program day (Programs → day → Colour) wins over the built-in colours
+const DAY_COLOR_OPTS=[['push','Blue','#60a5fa'],['legs','Orange','#fb923c'],['push-s','Purple','#a78bfa'],['pull','Green','#4ade80'],['legs-h','Yellow','#fbbf24']];
+function _dayColorCls(dt){
+  if(!dt||dt==='REST'||typeof PROGRAMS==='undefined') return null;
+  try{ const c=_getActiveCustomProgram(todayStr()); const v=c&&c.prog.dayColors&&c.prog.dayColors[dt]; if(v) return v; }catch(e){}
+  for(const p of PROGRAMS){ const v=p&&!p.deleted&&p.dayColors&&p.dayColors[dt]; if(v) return v; }
+  return null;
+}
+function _dayColorHex(dt){ const c=_dayColorCls(dt); const o=c&&DAY_COLOR_OPTS.find(x=>x[0]===c); return o?o[2]:null; }
+function _tcol(dt){ return _dayColorHex(dt)||TYPE_COLOR[dt]; }
 const TYPE_COLOR = {
   'PUSH (Hypertrophy)':'#3b82f6','LEGS (Strength)':'#f97316',
   'PULL':'#22c55e','PUSH (Strength)':'#a855f7',
@@ -2918,6 +2936,7 @@ function switchView(name) {
 
 // ── TODAY (v4 Mission Control) ─────────────────────────────────────────────
 function v4TypeClass(dt){
+  { const uc=_dayColorCls(dt); if(uc) return uc; }
   if(!dt||dt==='REST')return 'rest';
   if(dt.startsWith('PUSH'))return 'push';
   if(dt.startsWith('LEGS'))return 'legs';
@@ -2925,6 +2944,7 @@ function v4TypeClass(dt){
   return 'rest';
 }
 function v4TypeColor(dt){
+  { const h=_dayColorHex(dt); if(h) return h; }
   const c=v4TypeClass(dt);
   if(c==='rest'&&dt&&dt!=='REST'&&TYPE_COLOR[dt]) return TYPE_COLOR[dt];
   return ({push:'var(--push)',legs:'var(--legs)',pull:'var(--pull)',rest:'var(--rest)'})[c];
@@ -4524,6 +4544,7 @@ function renderCalendar() {
 function _ds(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 
 function v4TypeClassFull(dt){
+  { const uc=_dayColorCls(dt); if(uc) return uc; }
   if(!dt||dt==='REST')return 'rest';
   if(dt==='WORKOUT A')return 'push';
   if(dt==='WORKOUT B')return 'legs';
@@ -4745,7 +4766,7 @@ function openDayOverrideSheet(ds) {
   const seen=new Set();
   cycle.forEach(({dayType,label})=>{
     if(seen.has(dayType))return; seen.add(dayType);
-    const col=TYPE_COLOR[dayType]||'var(--text3)';
+    const col=_tcol(dayType)||'var(--text3)';
     const current=getDayType(ds);
     const isCur=current===dayType;
     html+=`<div class="sitem" onclick="setDayOverride('${ds}','${_jsq(dayType)}')">
@@ -4822,7 +4843,7 @@ function renderProgram() {
   // Sort by day number (D1 first, then D2…D8) for display
   const displayCycle=isCustomProg?cycle:[...cycle].sort((a,b)=>parseInt(a.idx.slice(1))-parseInt(b.idx.slice(1)));
   inner.innerHTML=displayCycle.map(({idx,dayType,label},di)=>{
-    const col=TYPE_COLOR[dayType]||'var(--border)';
+    const col=_tcol(dayType)||'var(--border)';
     const tcf=v4TypeClassFull(dayType);
     const groups=plan[dayType]||[];
     const allEx=groups.flatMap(g=>g.ex);
@@ -4849,6 +4870,7 @@ function renderProgram() {
         </div>
       </div>
       <div class="cd-body" id="prog-body-${dayType.replace(/[\s()]/g,'_')}">
+        ${isCustomProg&&!isRest?_dayColorPicker(customProg,dayType):''}
         ${isRest?`<div style="color:var(--text3);font-size:12px;padding:4px 0;font-family:var(--fb);letter-spacing:.02em">Rest day — no exercises planned.</div>`
           :renderProgGroups(dayType)}
         ${!isRest?`<button class="add-ex-to-day" onclick="openProgSheet('${dtSafe}')">+ Add exercise</button>`:''}
@@ -4857,6 +4879,20 @@ function renderProgram() {
   }).join('')+(isCustomProg?'':`<div style="font-size:11px;color:var(--text3);padding:10px 4px 0;line-height:1.5">The Normal cycle has a fixed 8-day order. For a different cycle, create a program in Profile → Programs.</div>`);
 }
 
+function _dayColorPicker(prog,dt){
+  const cur=prog.dayColors&&prog.dayColors[dt]; const p=_jsq(prog.id), d=_jsq(dt);
+  return `<div class="pd-colors"><span>Colour</span>${DAY_COLOR_OPTS.map(([k,lbl,hex])=>`<button class="pd-dot ${cur===k?'on':''}" title="${lbl}" aria-label="${lbl}" style="background:${hex}" onclick="setDayColor('${p}','${d}','${k}')"></button>`).join('')}<button class="pd-none ${cur?'':'on'}" onclick="setDayColor('${p}','${d}','')">Auto</button></div>`;
+}
+function setDayColor(progId,dt,cls){
+  const prog=PROGRAMS.find(x=>x.id===progId); if(!prog) return;
+  prog.dayColors=Object.assign({},prog.dayColors||{});
+  if(cls) prog.dayColors[dt]=cls; else delete prog.dayColors[dt];
+  savePrograms();
+  const open=document.getElementById('prog-body-'+dt.replace(/[\s()]/g,'_'))?.classList.contains('open');
+  renderProgram();
+  if(open){ const k=dt.replace(/[\s()]/g,'_'), b=document.getElementById('prog-body-'+k), a=document.getElementById('prog-arrow-'+k); if(b) b.classList.add('open'); if(a) a.textContent='∨'; }
+  try{ refreshActiveView(); }catch(e){}
+}
 function renderProgGroups(dayType) {
   const groups=_getEditPlan()[dayType]||[];
   if(!groups.length)return`<div style="color:var(--text3);font-size:13px">No exercises yet</div>`;
@@ -5075,7 +5111,7 @@ function showDetail(id) {
   const s=all().find(x=>x.id===id);if(!s)return;
   currentDetailId=id;
   document.getElementById('detail-edit-btn').style.display='';
-  const col=TYPE_COLOR[s.dayType]||'#666';
+  const col=_tcol(s.dayType)||'#666';
   const dayName=DAY_FULL_NAMES[s.dayType]||s.dayType||'Session';
   document.getElementById('detail-title').textContent=dayName;
   const totalSets=s.exercises.reduce((a,e)=>a+_workSets(e.sets).length,0);
@@ -5825,7 +5861,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v101';
+const APP_VERSION='v103';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -5841,7 +5877,7 @@ function blockMissedDays(b){
   }
   return missed;
 }
-function _typeColor(dt){ return TYPE_COLOR[dt]||v4TypeColor(dt)||'var(--text3)'; }
+function _typeColor(dt){ return _tcol(dt)||v4TypeColor(dt)||'var(--text3)'; }
 function _dayAbbrOr(dt){ return DAY_DISPLAY[dt]?.abbr||dayAbbr(dt)||(dt?dt.slice(0,3).toUpperCase():''); }
 function setLogFilter(f){ _logFilter=f; renderTimelineTab(); }
 function moreLogWeeks(){ _logWeeks+=8; renderTimelineTab(); }
