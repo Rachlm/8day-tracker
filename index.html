@@ -1244,6 +1244,7 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
 </div>
 
 <!-- ACCOUNT GATE (v109) -->
+<div id="privacy" style="display:none;position:fixed;inset:0;z-index:5100;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div id="gate" style="display:none;position:fixed;inset:0;z-index:5000;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div class="add-day-sheet" id="admin-sheet">
   <div class="add-day-bg" onclick="closeAdmin()"></div>
@@ -1984,7 +1985,8 @@ let AUTH_USER=null;
 function trainerId(){ try{ return localStorage.getItem(TK)||''; }catch(e){ return ''; } }
 function _acct(){ return OWNER?'u:'+OWNER:trainerId(); }
 function _baseOf(t){ return t.startsWith('u:')?'users/'+t.slice(2):'trainers/'+t; }
-function _maySync(){ return OWNER?!!(AUTH_USER&&AUTH_USER.uid===OWNER):!!trainerId(); }
+let _accBusy=false; // v115: no sync while the account is being emptied or deleted
+function _maySync(){ if(_accBusy) return false; return OWNER?!!(AUTH_USER&&AUTH_USER.uid===OWNER):!!trainerId(); }
 
 // ── UNSENT CHANGES (v88) ────────────────────────────────────────────────────
 // Everything is saved on the phone first. These lists remember what the server
@@ -2176,6 +2178,7 @@ const _isAdmin=()=>_access==='admin'&&!!OWNER;
 function _setAccess(v){ _access=v; try{ localStorage.setItem('tr-access',v); }catch(e){} }
 function _stopSync(){ try{ if(unsubS)unsubS(); if(unsubM)unsubM(); }catch(e){} unsubS=unsubM=null; _listening=false; _srvLive=false; _syncIdle(); }
 function _onAuth(u){
+  if(_accBusy) return;
   AUTH_USER=u||null;
   if(_accessStop){ _accessStop(); _accessStop=null; }
   if(!u){
@@ -2244,7 +2247,7 @@ function _cleanMeta(m,ss){ // settings of a new member, without the example data
   const seeded=ss.some(_isSeedSess)||_hasSeedBw(m.bwLog); if(!seeded) return m;
   const o={...m}; if(_hasSeedBw(o.bwLog)) o.bwLog=o.bwLog.filter(e=>!_SEED_BW.includes(e.date));
   o.programs=(o.programs||[]).filter(p=>!_seedProg(p,o.programSchedule,ss));
-  const gn=((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0]; if(!(o.profile&&gn&&o.profile.name===gn)) o.profile={goal:'Hypertrophy',name:((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0],...(o.profile&&o.profile.place?{place:o.profile.place,homeGear:o.profile.homeGear}:{})};
+  const gn=((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0]; if(!(o.profile&&gn&&o.profile.name===gn)) o.profile={goal:'Hypertrophy',name:((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0],...(o.profile&&o.profile.place?{place:o.profile.place,homeGear:o.profile.homeGear||[],myGear:o.profile.myGear||[]}:{})};
   return o;
 }
 let _okS=false,_okM=false;
@@ -2320,6 +2323,69 @@ async function moveToAccount(){
   }catch(e){ showGate('error',_errTxt(e)); }
   finally{ _linking=false; }
 }
+// v115: empty or delete your own account
+function _freshSettings(){
+  const p=_starterProg(), gn=((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0];
+  return _fsClean(JSON.parse(JSON.stringify({programs:[p],programSchedule:[],profile:{name:gn,goal:'Hypertrophy'},bwLog:[],plan:DEFAULT_PLAN,custom:{},dayOverrides:{},cycle:null,vacation:null,exNames:{merge:[],apart:[]},
+    exLib:[...new Set(Object.values(AB_SPEC).flat().map(x=>x[0]))].map(n=>({name:n,type:'reps',group:'Full Body'}))})));
+}
+async function _deleteSessions(uid){
+  const b='users/'+uid+'/sessions', q=await db.collection(b).get({source:'server'}), d=q.docs;
+  for(let i=0;i<d.length;i+=200){ const bt=db.batch(); d.slice(i,i+200).forEach(x=>bt.delete(db.doc(b+'/'+x.id))); await bt.commit(); }
+  const left=await db.collection(b).get({source:'server'}); if(left.docs.length) throw new Error(left.docs.length+' workouts could not be deleted. Try again.');
+  return d.length;
+}
+function _accReady(){
+  if(!OWNER||!_maySync()||!_srvLive){ alert('You need to be signed in and online for this.'); return false; }
+  if(activeWorkout){ alert('Finish or discard your current workout first.'); return false; }
+  return true;
+}
+function _askWord(t,w){ const a=prompt(t+'\n\nType '+w+' to confirm:',''); return a!=null&&a.trim().toUpperCase()===w; }
+async function emptyAccount(){
+  if(_isAdmin()){ alert('You are the owner of the app, so your account can\'t be emptied here.'); return; }
+  if(!_accReady()) return; const n=all().length, uid=OWNER;
+  if(!_askWord(`Start again with an empty account?\n\n${n} workout${n!==1?'s':''}, your weigh-ins, programs and settings are deleted, also on your other devices. This can't be undone.`,'EMPTY')) return;
+  closeSyncModal(); showGate('emptying'); _accBusy=true;
+  try{
+    if(_accessStop){ _accessStop(); _accessStop=null; }
+    _stopSync(); await _deleteSessions(uid);
+    await db.doc('users/'+uid+'/meta/settings').set(_freshSettings());
+    await db.doc('people/'+uid).update({workouts:0,lastActive:todayStr()}).catch(()=>{});
+    US=[]; _wipeLocal(); localStorage.removeItem('tr-active-wk-v1'); localStorage.removeItem('tr-trainer-old');
+    setTimeout(()=>showGate('emptied'),3000); // only seen if the phone does not reload by itself
+    location.reload();
+  }catch(e){ showGate('error',_errTxt(e)); }
+}
+async function deleteAccount(){
+  if(_isAdmin()){ alert('You are the owner of the app, so your account can\'t be deleted here.'); return; }
+  if(!_accReady()) return; const uid=OWNER, n=all().length;
+  if(!_askWord(`Delete your account?\n\n${n} workout${n!==1?'s':''} and everything else you saved here are deleted for good. This can't be undone.`,'DELETE')) return;
+  const u=firebase.auth().currentUser;
+  try{ const pr=new firebase.auth.GoogleAuthProvider(); await u.reauthenticateWithPopup(pr); }catch(e){ alert('Google has to confirm that it is you. Nothing was deleted. '+(e&&e.code==='auth/popup-closed-by-user'?'':_errTxt(e))); return; }
+  closeSyncModal(); showGate('deleting'); _accBusy=true;
+  try{
+    if(_accessStop){ _accessStop(); _accessStop=null; }
+    _stopSync(); await _deleteSessions(uid);
+    await db.doc('users/'+uid+'/meta/settings').delete();
+    let note=''; try{ await db.doc('people/'+uid).delete(); }catch(e){ note='Your name and email are still in the list of users. Ask the owner to remove them.'; }
+    US=[]; _wipeLocal(); ['tr-owner','tr-access','tr-active-wk-v1','tr-trainer-old'].forEach(k=>localStorage.removeItem(k)); OWNER='';
+    await u.delete().catch(()=>firebase.auth().signOut());
+    showGate('deleted',note);
+  }catch(e){ showGate('error',_errTxt(e)); }
+}
+function openPrivacy(){
+  const s=(t,x)=>`<div style="font-size:14px;font-weight:700;margin:16px 0 4px">${t}</div><div style="font-size:13px;color:var(--text2);line-height:1.55">${x}</div>`;
+  const g=document.getElementById('privacy'); g.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:24px 20px 40px"><button onclick="document.getElementById('privacy').style.display='none'" style="background:none;border:none;color:var(--accent);font-family:inherit;font-size:14px;font-weight:700;padding:6px 0;cursor:pointer">‹ Back</button>
+    <div style="font-size:24px;font-weight:800;margin-top:10px">Your data in Rifter</div>
+    ${s('What is saved','Your name and email from Google, the day you joined, your last active day, and what you enter yourself: workouts, programs, notes, equipment, bodyweight and waist.')}
+    ${s('Where','On your own device, and in a Google Firebase database, so it works on all your devices.')}
+    ${s('Who can see it','Other users can\'t see anything of you. In the app, the owner sees your name, email, join date, last active day and number of workouts, not the workouts themselves. As manager of the database, the owner could technically open the saved data in Firebase.')}
+    ${s('What it is used for','Only to make the app work. There are no ads and the app has no trackers.')}
+    ${s('Other services','Google handles the sign-in. Fonts and a chart library are loaded from Google and Cloudflare, which see your IP address when that happens.')}
+    ${s('Delete it','Profile → Account &amp; sync → Delete my account. Your workouts, settings and your line in the list are deleted. You can also save a copy first with Back up everything.')}
+    <div style="font-size:12px;color:var(--text3);margin-top:20px">Questions? Ask the person who gave you access. Last changed: 24 December 2026.</div></div>`;
+  g.style.display='block'; g.scrollTop=0;
+}
 function signInGoogle(){
   if(activeWorkout&&!OWNER){ alert('Finish or discard your current workout first.'); return; }
   if(!fbReady||typeof firebase==='undefined'||!firebase.auth){ alert('No internet connection yet. Try again in a moment.'); initFirebase(); return; }
@@ -2359,11 +2425,15 @@ function showGate(mode,info){
   const w=n=>`${n} workout${n!==1?'s':''}`, out=ghost('Sign out','signOutAccount()');
   const M={
     loading:()=>p('One moment…'),
-    signin:()=>h('Lift from where you stand.')+p('Strength training in blocks. Sign in to keep your workouts safe and see them on every device.')+G_BTN+`<div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:16px">New here? After you sign in, the owner of the app approves your account first. The owner sees your name, email, last active day and number of workouts.</div>`,
+    signin:()=>h('Lift from where you stand.')+p('Strength training in blocks. Sign in to keep your workouts safe and see them on every device.')+G_BTN+`<div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:16px">New here? After you sign in, the owner of the app approves your account first. The owner sees your name, email, last active day and number of workouts. <span onclick="openPrivacy()" style="color:var(--accent);cursor:pointer;text-decoration:underline">Your data and privacy</span></div>`,
     offline:()=>h('No connection')+p('You need internet the first time you use Rifter on this phone.')+main('Try again','location.reload()'),
     waiting:()=>h('Waiting for approval')+p('Your account is created. The owner of the app has to approve it first. This screen opens by itself as soon as that is done.')+out+who,
     blocked:()=>h('No access')+p('Access for this account has been stopped. Contact the owner of the app if you think this is a mistake.')+out+who,
-    move:()=>h('Is this your data?')+p(`This phone has <b style="color:var(--text)">${w(_access==='admin'?US.length:US.filter(x=>!_isSeedSess(x)).length)}</b>${(l=>l?`, the last one on ${_fmtLong(l)}`:'')(US.map(x=>x.date).sort().pop())}, with programs, records and weigh-ins. They are copied to your account and checked before anything changes on this phone.`)+main('Yes, move it to my account','moveToAccount()')+ghost('No, start empty','_link.fresh=true;_useAccount()')+out+who,
+    move:()=>h('Is this your data?')+p(`This phone has <b style="color:var(--text)">${w(_access==='admin'?US.length:US.filter(x=>!_isSeedSess(x)).length)}</b>${(l=>l?`, the last one on ${_fmtLong(l)}`:'')(US.map(x=>x.date).sort().pop())}, with programs, records and weigh-ins. They are copied to your account and checked before anything changes on this phone.`)+(_access==='admin'?main('Yes, move it to my account','moveToAccount()'):p('Someone else may have used the app here before. Not sure? Start empty.')+main('No, start empty','_link.fresh=true;_useAccount()')+ghost('Yes, these are my own workouts','moveToAccount()'))+out+who,
+    emptying:()=>h('Emptying your account…')+p('Keep the app open. This takes a few seconds.'),
+    emptied:()=>h('Your account is empty')+p('You can start fresh now.')+main('Open Rifter','location.reload()'),
+    deleting:()=>h('Deleting your account…')+p('Keep the app open. This takes a few seconds.'),
+    deleted:()=>h('Your account is deleted')+p('Your workouts and settings are gone, here and on the server.')+(info?p(_esc(info)):'')+main('Close','location.reload()'),
     moving:()=>h('Moving your data…')+p('Keep the app open. This takes a few seconds.'),
     moved:()=>h('Done ✓')+p(`<b style="color:var(--text)">${w(_link?_link.n:0)}</b> and all your settings are in your account, and the copy was checked.`)+main('Open Rifter','location.reload()')+who,
     replace:()=>h('Use your account on this phone')+p(`Your account has <b style="color:var(--text)">${w(_link?_link.n:0)}</b>. This phone will show those from now on. Workouts that exist only on this phone are kept under Profile → Recover workouts.`)+main('Continue','_useAccount()')+out+who,
@@ -2753,7 +2823,7 @@ function libEquip(n){
 }
 // ── WHERE I TRAIN (v111) ───────────────────────────────────────────────────
 // At the gym everything is available; at home only the equipment you ticked. Nothing is deleted, only hidden from the lists.
-const GEAR=[['bb','Barbell & plates'],['db','Dumbbells'],['kb','Kettlebells'],['tower','Pull-up bar / dip tower'],['att','Leg attachment on the bench'],['abw','Ab wheel'],['band','Resistance bands'],['cable','Cable station'],['machine','Machines']];
+const GEAR=[['bb','Barbell & plates'],['db','Dumbbells'],['kb','Kettlebells'],['tower','Pull-up bar / dip tower'],['att','Leg attachment on the bench'],['abw','Ab wheel'],['band','Resistance bands'],['cable','Cable station'],['smith','Smith machine'],['machine','All gym machines']];
 function _gearOf(n){
   const t=_tool(n).toLowerCase(), l=n.toLowerCase();
   if(/^ab ?wheel|ab rollout/.test(l)||/ab wheel/.test(t)) return 'abw';
@@ -2761,7 +2831,8 @@ function _gearOf(n){
   if(/^(db|dumbbells?)$/.test(t)) return 'db';
   if(/^(kb|kettlebell)$/.test(t)) return 'kb';
   if(/attachment/.test(t)) return 'att';
-  if(/machine|smith|hammer/.test(t)||(!t&&/machine|hammer strength|leg press/.test(l))) return 'machine';
+  if(/smith/.test(l)) return 'smith';
+  if(/machine|hammer/.test(t)||(!t&&/machine|hammer strength|leg press/.test(l))) return 'machine';
   if(/cable|rope/.test(t)) return 'cable';
   if(/band/.test(t)) return 'band';
   if(/pull.?up|chin.?up|\bdips?\b|hanging|dead hang/.test(l)&&!/chair|bench dip/.test(l)) return 'tower';
@@ -2770,8 +2841,14 @@ function _gearOf(n){
 const _atHome=()=>PROFILE.place==='home';
 function _homeGear(){ return Array.isArray(PROFILE.homeGear)?PROFILE.homeGear:_guessGear(); }
 // First time: tick what was used in the last 90 days (never machines or cables, those are gym equipment)
-function _guessGear(){ const from=_addDays(todayStr(),-90), g=new Set(); all().forEach(x=>{ if(x.date>=from) (x.exercises||[]).forEach(e=>{ const k=_gearOf(e.name); if(k&&k!=='machine'&&k!=='cable') g.add(k); }); }); return g.size?[...g]:['db','tower']; }
-function _canDo(n){ if(!_atHome()) return true; const g=_gearOf(n); return !g||_homeGear().includes(g); }
+function _guessGear(){ const from=_addDays(todayStr(),-90), g=new Set(); all().forEach(x=>{ if(x.date>=from) (x.exercises||[]).forEach(e=>{ const k=_gearOf(e.name); if(k&&k!=='machine'&&k!=='cable'&&k!=='smith') g.add(k); }); }); return [...g]; }
+// v114: own equipment = {id,name,ex:[exercises you can do with it]}, per account
+const _myGear=()=>Array.isArray(PROFILE.myGear)?PROFILE.myGear:[];
+function _canWith(n,gear,my){
+  const g=_gearOf(n); if(!g||gear.includes(g)||(g==='smith'&&gear.includes('machine'))) return true;
+  return my.some(m=>(m.ex||[]).some(e=>e===n||_renEx(e)===n));
+}
+function _canDo(n){ return !_atHome()||_canWith(n,_homeGear(),_myGear()); }
 let _gearAll=false; // "Show all" in the pickers, until the list is opened again
 function _gearLine(hidden,redraw){
   if(!_atHome()||(!hidden&&!_gearAll)) return '';
@@ -2779,17 +2856,65 @@ function _gearLine(hidden,redraw){
 }
 function _progNeedsGym(p){ return [...new Set(_progExercises(p).flatMap(g=>g.ex))].filter(n=>!_canDo(n)); }
 let _placeDraft=null;
-function openPlaceSheet(){ _placeDraft={place:PROFILE.place==='home'?'home':'gym',gear:new Set(_homeGear())}; _renderPlace(); document.getElementById('add-day-sheet').classList.add('open'); }
+function openPlaceSheet(){ _placeDraft={place:PROFILE.place==='home'?'home':'gym',gear:new Set(_homeGear()),my:_myGear().map(m=>({...m,ex:[...(m.ex||[])]})),step:null}; _renderPlace(); document.getElementById('add-day-sheet').classList.add('open'); }
+const _allExKnown=()=>{ const u=libVisible().map(e=>e.name); return [...u,...bmCatalogNew(u)]; };
 function _renderPlace(){
-  const d=_placeDraft, big=(k,ic,t,x)=>`<button onclick="_placeDraft.place='${k}';_renderPlace()" style="flex:1;padding:14px 10px;border-radius:12px;border:1.5px solid ${d.place===k?'var(--accent)':'var(--border)'};background:${d.place===k?'rgba(212,255,58,.08)':'var(--bg3)'};color:var(--text);font-family:inherit;cursor:pointer;text-align:left"><div style="font-size:15px;font-weight:700">${ic} ${t}</div><div style="font-size:11px;color:var(--text3);margin-top:3px;line-height:1.35">${x}</div></button>`;
-  document.getElementById('add-day-inner').innerHTML=`<div style="font-size:20px;font-weight:700;margin-bottom:12px">Where do you train?</div>
-    <div style="display:flex;gap:10px;margin-bottom:16px">${big('home','🏠','Home','Only what you have there')}${big('gym','🏋️','Gym','All exercises')}</div>
-    ${d.place==='home'?`<div class="eyebrow" style="margin-bottom:8px">My equipment at home</div>
-    <div class="pg-rows" style="margin-bottom:16px">${GEAR.map(([k,t])=>`<label style="display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--border);font-size:14px;cursor:pointer"><input type="checkbox" ${d.gear.has(k)?'checked':''} onchange="this.checked?_placeDraft.gear.add('${k}'):_placeDraft.gear.delete('${k}')" style="width:20px;height:20px;accent-color:#d4ff3a;flex-shrink:0">${t}</label>`).join('')}</div>`:''}
-    <button class="v4btn primary" onclick="savePlace()">Save</button>
-    <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">Your programs, history and records stay the same. The lists only hide what you can't do here.</div>`;
+  const d=_placeDraft; if(d.step){ _renderGearEx(); return; }
+  const big=(k,ic,t,x)=>`<button onclick="_placeDraft.place='${k}';_renderPlace()" style="flex:1;padding:14px 10px;border-radius:12px;border:1.5px solid ${d.place===k?'var(--accent)':'var(--border)'};background:${d.place===k?'rgba(212,255,58,.08)':'var(--bg3)'};color:var(--text);font-family:inherit;cursor:pointer;text-align:left"><div style="font-size:15px;font-weight:700">${ic} ${t}</div><div style="font-size:11px;color:var(--text3);margin-top:3px;line-height:1.35">${x}</div></button>`;
+  const row=(t,sub,del,edit)=>`<div class="gear-row" style="display:flex;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid var(--border)"><div style="flex:1;min-width:0${edit?';cursor:pointer':''}" ${edit?`onclick="${edit}"`:''}><div style="font-size:14px;font-weight:600">${_esc(t)}</div><div style="font-size:11px;color:var(--text3);margin-top:1px">${sub}</div></div><button aria-label="Remove ${_esc(t)}" onclick="${del}" style="width:36px;height:36px;border:none;background:none;color:var(--text3);font-size:20px;cursor:pointer;flex-shrink:0">×</button></div>`;
+  let h=`<div style="font-size:20px;font-weight:700;margin-bottom:12px">Where do you train?</div>
+    <div style="display:flex;gap:10px;margin-bottom:16px">${big('home','🏠','Home','Only what you have there')}${big('gym','🏋️','Gym','All exercises')}</div>`;
+  if(d.place==='home'){
+    const known=_allExKnown(), cnt=k=>known.filter(n=>_gearOf(n)===k).length, own=GEAR.filter(([k])=>d.gear.has(k)), free=GEAR.filter(([k])=>!d.gear.has(k));
+    const can=known.filter(n=>_canWith(n,[...d.gear],d.my)).length, xs=n=>`${n} exercise${n!==1?'s':''}`;
+    h+=`<div class="eyebrow">My equipment at home</div><div style="margin:4px 0 4px">${own.map(([k,t])=>row(t,xs(cnt(k)),`_placeDraft.gear.delete('${k}');_renderPlace()`)).join('')}${d.my.map((m,i)=>row(m.name,`${xs(m.ex.length)} · tap to change`,`gearDel(${i})`,`_placeDraft.step={i:${i},q:'',ex:new Set(_placeDraft.my[${i}].ex)};_renderPlace()`)).join('')||(own.length?'':`<div style="font-size:13px;color:var(--text3);padding:10px 0">Nothing yet. Add what you have below.</div>`)}</div>
+    <div style="font-size:12px;color:var(--text2);margin:8px 0 18px">You can do <b style="color:var(--text)">${can}</b> of ${known.length} exercises at home.</div>
+    <div class="eyebrow" style="margin-bottom:8px">Add equipment</div>
+    <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px">${free.map(([k,t])=>`<button class="gear-add" onclick="_placeDraft.gear.add('${k}');_renderPlace()" style="padding:8px 12px;border-radius:20px;border:1px solid var(--border);background:var(--bg3);color:var(--text2);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer">+ ${t}</button>`).join('')}</div>
+    <div style="display:flex;gap:8px;margin-bottom:18px"><input id="gear-name" type="text" maxlength="40" placeholder="Something else, e.g. Leg press" style="flex:1;min-width:0;padding:11px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:10px;color:var(--text);font-family:inherit;font-size:14px;outline:none;box-sizing:border-box"><button onclick="gearNew()" style="padding:11px 18px;background:var(--text);color:var(--bg);font-family:inherit;font-size:13px;font-weight:700;border:none;border-radius:10px;cursor:pointer">Add</button></div>`;
+  }
+  h+=`<button class="v4btn primary" onclick="savePlace()">Save</button>
+    <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">This list is only yours. Your programs, history and records stay the same; the lists only hide what you can't do here.</div>`;
+  document.getElementById('add-day-inner').innerHTML=h;
 }
-function savePlace(){ PROFILE.place=_placeDraft.place; if(_placeDraft.place==='home') PROFILE.homeGear=GEAR.map(g=>g[0]).filter(k=>_placeDraft.gear.has(k)); saveProfileData(); closeAddDaySheet(); refreshActiveView(); if(activeWorkout) renderWkEx(); }
+function gearNew(){
+  const d=_placeDraft, n=(document.getElementById('gear-name').value||'').trim().replace(/\s+/g,' '); if(!n) return;
+  const l=n.toLowerCase(), pre=GEAR.find(([,t])=>t.toLowerCase()===l);
+  if(pre){ d.gear.add(pre[0]); _renderPlace(); return; }
+  if(d.my.some(m=>m.name.toLowerCase()===l)){ alert(`"${n}" is already in your list.`); return; }
+  // Suggest exercises with (almost) the same name
+  const w=l.replace(/machine|station|home|tower/g,' ').split(/[^a-z0-9]+/).filter(x=>x.length>2);
+  const sug=w.length?_allExKnown().filter(e=>!_canWith(e,[...d.gear],d.my)&&w.every(x=>e.toLowerCase().includes(x))):[];
+  d.step={i:-1,name:n,q:'',ex:new Set(sug)}; _renderPlace();
+}
+function gearDel(i){ const m=_placeDraft.my[i]; if(!m||!confirm(`Remove "${m.name}" from your equipment?\n\nYour workouts and records stay.`)) return; _placeDraft.my.splice(i,1); _renderPlace(); }
+// Which exercises can you do with this equipment?
+function _renderGearEx(){
+  const d=_placeDraft, st=d.step, name=st.i<0?st.name:d.my[st.i].name;
+  document.getElementById('add-day-inner').innerHTML=`<div style="font-size:20px;font-weight:700">${_esc(name)}</div>
+    <div style="font-size:13px;color:var(--text2);line-height:1.5;margin:6px 0 12px">Which exercises can you do with it? Only exercises you can't do at home yet are shown.</div>
+    <input id="gear-q" type="text" class="ssearch" placeholder="Search…" value="${_esc(st.q)}" oninput="_placeDraft.step.q=this.value;_gearExList()" style="width:100%;margin:0 0 6px;box-sizing:border-box">
+    <div id="gear-ex" style="max-height:42vh;overflow-y:auto;margin-bottom:14px"></div>
+    <button class="v4btn primary" onclick="gearExDone()">Done</button>
+    <button class="v4btn ghost" style="margin-top:8px" onclick="_placeDraft.step=null;_renderPlace()">Back</button>`;
+  _gearExList();
+}
+function _gearExList(){
+  const d=_placeDraft, st=d.step, q=st.q.toLowerCase().trim(), oth=d.my.filter((m,i)=>i!==st.i);
+  const L=[...new Set([...st.ex,..._allExKnown().filter(n=>!_canWith(n,[...d.gear],oth))])].filter(n=>!q||n.toLowerCase().includes(q)).sort((a,b)=>(st.ex.has(b)-st.ex.has(a))||a.localeCompare(b));
+  document.getElementById('gear-ex').innerHTML=L.map(n=>`<label style="display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--border);font-size:14px;cursor:pointer"><input type="checkbox" ${st.ex.has(n)?'checked':''} onchange="this.checked?_placeDraft.step.ex.add('${_jsq(n)}'):_placeDraft.step.ex.delete('${_jsq(n)}')" style="width:20px;height:20px;accent-color:#d4ff3a;flex-shrink:0"><span>${_esc(n)}</span></label>`).join('')||`<div style="font-size:13px;color:var(--text3);padding:14px 0">Nothing found. Your own exercises without equipment in the name are always shown at home.</div>`;
+}
+function gearExDone(){
+  const d=_placeDraft, st=d.step, ex=[...st.ex];
+  if(!ex.length&&!confirm('No exercises ticked, so this equipment changes nothing in your lists. Keep it anyway?')) return;
+  if(st.i<0) d.my.push({id:'g'+Date.now().toString(36),name:st.name,ex}); else d.my[st.i].ex=ex;
+  d.step=null; _renderPlace();
+}
+function savePlace(){
+  const d=_placeDraft; PROFILE.place=d.place;
+  if(d.place==='home'){ PROFILE.homeGear=GEAR.map(g=>g[0]).filter(k=>d.gear.has(k)); PROFILE.myGear=d.my; }
+  saveProfileData(); closeAddDaySheet(); refreshActiveView(); if(activeWorkout) renderWkEx();
+}
 function libVisible(){ return EX_LIBRARY.filter(e=>!e.hidden); }
 function renderLibrary() {
   const el=document.getElementById('lib-inner');
@@ -6259,7 +6384,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v113';
+const APP_VERSION='v115';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -6927,7 +7052,7 @@ function renderProfile() {
 
   // Settings — short values
   { const ra=document.getElementById('profile-rest-short'); if(ra) ra.textContent=_raOn()?'On':'Off'; }
-  { const pl=document.getElementById('profile-place-short'); if(pl) pl.textContent=_atHome()?'Home · '+_homeGear().length+' items':'Gym'; }
+  { const pl=document.getElementById('profile-place-short'); if(pl) pl.textContent=_atHome()?'Home · '+(_homeGear().length+_myGear().length)+' items':'Gym'; }
   { const ab=document.getElementById('admin-block'); if(ab){ ab.style.display=_isAdmin()?'':'none'; const wn=(PEOPLE||[]).filter(x=>x.status==='waiting').length, ae=document.getElementById('profile-admin-short'); ae.textContent=!PEOPLE?'—':wn?wn+' waiting':PEOPLE.length+' in total'; ae.style.color=wn?'var(--amber)':''; } }
   { const lb=_lsGet('tr-last-backup',null), be=document.getElementById('profile-backup-short'); if(be) be.textContent=lb?'last '+_fmtShort(lb):'never'; }
   { const rn=_orphans().length, re=document.getElementById('profile-recover-short'); if(re){ re.textContent=rn?rn+' found':'none'; re.style.color=rn?'var(--amber)':''; } }
@@ -6985,7 +7110,9 @@ function openSyncModal(){
   document.getElementById('acct-info').innerHTML=OWNER
     ?(AUTH_USER?`<b style="color:var(--text)">${_esc(AUTH_USER.displayName||'')}</b><br>${_esc(AUTH_USER.email||'')}`:'Not signed in right now.')
     :`This phone still uses the old sync code:<div class="cdisplay" style="margin-top:8px">${_esc(trainerId()||'—')}</div>Sign in to move your data to your own protected account.`;
-  document.getElementById('acct-btn').innerHTML=OWNER&&AUTH_USER?`<button class="v4btn ghost" onclick="signOutAccount()">Sign out</button>`:G_BTN;
+  document.getElementById('acct-btn').innerHTML=(OWNER&&AUTH_USER?`<button class="v4btn ghost" onclick="signOutAccount()">Sign out</button>
+    ${_isAdmin()?'':`<button class="v4btn ghost" style="margin-top:8px;color:var(--red)" onclick="emptyAccount()">Start again with an empty account</button><button class="v4btn ghost" style="margin-top:8px;color:var(--red)" onclick="deleteAccount()">Delete my account</button>`}`:G_BTN)
+    +`<div onclick="closeSyncModal();openPrivacy()" style="font-size:13px;color:var(--accent);text-align:center;margin-top:14px;cursor:pointer">Your data and privacy</div>`;
   const n=Object.keys(_sessDirty()).length;
   document.getElementById('sync-status-line').innerHTML=n
     ?`<span style="color:var(--amber)">● ${n} workout change${n!==1?'s':''} saved on this phone, waiting to be sent.</span>`
@@ -7674,10 +7801,10 @@ function _applyABSpec(prog){
 }
 
 // ── STARTER PROGRAM for a new account (v109) ───────────────────────────────
+function _starterProg(){ const p={id:'prog_start_fb',name:'Full Body · 3 Days',emoji:'💪',color:'#60a5fa',cyclePattern:['WORKOUT A','REST','WORKOUT B','REST','WORKOUT A','REST','REST'],plan:{},planMeta:{},nextInOrder:true}; _applyABSpec(p); return p; }
 function _starterPrograms(){
   if(PROGRAMS.length) return;
-  const p={id:'prog_start_fb',name:'Full Body · 3 Days',emoji:'💪',color:'#60a5fa',cyclePattern:['WORKOUT A','REST','WORKOUT B','REST','WORKOUT A','REST','REST'],plan:{},planMeta:{},nextInOrder:true};
-  _applyABSpec(p); PROGRAMS.push(p);
+  PROGRAMS.push(_starterProg());
   Object.values(AB_SPEC).flat().forEach(([nm])=>{ if(!EX_LIBRARY.some(e=>e.name===nm)) EX_LIBRARY.push({name:nm,type:'reps',group:'Full Body'}); });
   localStorage.setItem('tr-programs-v1',JSON.stringify(PROGRAMS)); localStorage.setItem('tr-exlib-v1',JSON.stringify(EX_LIBRARY));
 }

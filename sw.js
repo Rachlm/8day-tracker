@@ -1,4 +1,4 @@
-const CACHE = 'rifter-v113';
+const CACHE = 'rifter-v115';
 const ASSETS = ['./index.html','./manifest.json','./rifter-192.png','./rifter-512.png'];
 // Sync library: cached when possible so the app can reconnect after an offline start.
 // Optional — a failure here never blocks the install.
