@@ -1245,6 +1245,7 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
 
 <!-- ACCOUNT GATE (v109) -->
 <div id="privacy" style="display:none;position:fixed;inset:0;z-index:5100;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
+<div id="welcome" style="display:none;position:fixed;inset:0;z-index:4900;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div id="gate" style="display:none;position:fixed;inset:0;z-index:5000;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div class="add-day-sheet" id="admin-sheet">
   <div class="add-day-bg" onclick="closeAdmin()"></div>
@@ -2537,7 +2538,7 @@ function startListeners() {
     try{ migrateSessionNames(); migrateBuiltinNames(); }catch(e){ console.error('name migration',e); }
     _clearPrCache();
     Object.keys(_sessDirty()).forEach(_pushSess);
-    _okS=true; try{ _cleanAccount(); }catch(e){ console.error('clean',e); }
+    _okS=true; try{ _cleanAccount(); _welcomeMaybe(); }catch(e){ console.error('clean',e); }
     _syncIdle();refreshActiveView();_pingActivity();
   },err=>{ _srvLive=false; _lastSyncErr=String(err&&(err.code||err.message)||err); _syncIdle(); _listenAgain(); });
   unsubM=db.doc(_metaPath(tid)).onSnapshot({includeMetadataChanges:true},snap=>{
@@ -2580,7 +2581,7 @@ function startListeners() {
     if(take('exNames')&&md.exNames){ const nx=_exNamesClean(md.exNames); if(JSON.stringify(nx)!==JSON.stringify(EX_NAMES)){ EX_NAMES=nx; _exNCh=true; } localStorage.setItem('tr-exnames-v1',JSON.stringify(EX_NAMES)); }
     try{ migrateMetaNames(); if(_exNCh){ _exVer++; migrateSessionNames(); migrateBuiltinNames(); migrateActiveWorkoutNames(); } }catch(e){ console.error('name migration',e); }
     try{ _ensure8Day(); }catch(e){ console.error('8-day program',e); }
-    _okM=true; try{ _cleanAccount(); }catch(e){ console.error('clean',e); }
+    _okM=true; try{ _cleanAccount(); _welcomeMaybe(); }catch(e){ console.error('clean',e); }
     // Settings changed on this phone while offline: send them now
     const d2=_metaDirty();
     const resend=Object.keys(d2).filter(k=>META_GET[k]&&_metaInflight[k]!==d2[k]);
@@ -5059,6 +5060,7 @@ function dayAbbr(dt){
   if(dt==='UPPER BODY')return 'Upper';
   if(dt==='LOWER BODY')return 'Lower';
   if(dt==='CARDIO')return 'Cardio';
+  { const m=/^(Full Body|Upper|Lower) ([A-C])$/.exec(dt); if(m) return (m[1]==='Full Body'?'Full':m[1])+' '+m[2]; }
   if(dt.includes('PUSH')&&dt.includes('Hypertrophy'))return 'Push H';
   if(dt.includes('PUSH')&&dt.includes('Strength'))return 'Push S';
   if(dt.includes('LEGS')&&dt.includes('Strength'))return 'Legs S';
@@ -6384,7 +6386,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v115';
+const APP_VERSION='v116';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -7798,6 +7800,99 @@ function _applyABSpec(prog){
     list.forEach(([n,sets,mn,mx])=>{ prog.planMeta[dt][n]={...(prog.planMeta[dt][n]||{}),sets,minReps:mn,maxReps:mx}; });
   });
   prog.repsV1=true;
+}
+
+// ── WELCOME for a new account (v116) ───────────────────────────────────────
+// Three short questions, once per account, then a program that fits the answers and the equipment.
+const WG={muscle:['Hypertrophy','Build muscle','Medium weights, 8–12 reps'],strength:['Strength','Get stronger','Heavier main lifts, fewer reps'],fit:['General Fitness','Get fit and stay healthy','Shorter workouts, whole body']};
+const WS={ // for each place in a workout: the first exercise the person can do
+  squat:['Back Squat (BB)','Leg Press (Machine)','Goblet Squat (DB)','Air Squat (Bodyweight)'], squat2:['Leg Press (Machine)','Front Squat (BB)','Goblet Squat (DB)','Air Squat (Bodyweight)'],
+  single:['Bulgarian Split Squat (DB)','Walking Lunges (BB)','Reverse Lunges (Bodyweight)'], hinge:['Romanian Deadlift (BB)','Romanian Deadlift (DB)','Glute Bridge (Bodyweight)'],
+  ham:['Leg Curl (Machine)','Leg Curl (Bench Attachment)','Hip Thrust (BB)','Romanian Deadlift (DB)','Glute Bridge (Bodyweight)'], glute:['Hip Thrust (BB)','Step-Up (DB)','Glute Bridge (Bodyweight)'],
+  push:['Bench Press (BB)','Bench Press (DB)','Chest Press (Machine)','Push-Ups (Bodyweight)'], push2:['Incline Press (DB)','Incline Press (BB)','Chest Press (Machine)','Push-Ups (Bodyweight)'],
+  ohp:['Overhead Press (BB)','Overhead Press (DB)','Shoulder Press (Machine)','Pike Push-Ups (Bodyweight)'], ohp2:['Overhead Press (DB)','Shoulder Press (Machine)','Overhead Press (BB)','Pike Push-Ups (Bodyweight)'],
+  pull:['Lat Pulldown (Machine)','Pull-Ups (Bodyweight)','Bent Over Row (BB)','Bent Over Row (DB)','Cable Row (Cable)'], pull2:['Lat Pulldown (Machine)','Chin-Ups (Bodyweight)','Single-Arm Row (DB)','Bent Over Row (BB)','Cable Row (Cable)'],
+  row:['Bent Over Row (BB)','Single-Arm Row (DB)','Cable Row (Cable)','Seated Row (Machine)','Pull-Ups (Bodyweight)'], row2:['Cable Row (Cable)','Seated Row (Machine)','Single-Arm Row (DB)','Bent Over Row (BB)','Chin-Ups (Bodyweight)'],
+  side:['Lateral Raises (DB)','Lateral Raise (Cable)'], rear:['Rear-Delt Raises (DB)','Reverse Fly (Machine)'], bi:['Bicep Curl (DB)','Bicep Curl (BB)','Cable Curl (Cable)'],
+  tri:['Tricep Pushdown (Cable)','Single-Arm Overhead Triceps (DB)','Skull Crusher (BB)','Dips (Bodyweight)','Chair Dips (Bodyweight)'], calf:['Standing Calf Raises (Machine)','Standing Calf Raises (DB)'],
+  core:['Hanging Knee Raise (Bodyweight)','Dead Bug (Bodyweight)'], core2:['Dead Bug (Bodyweight)','Russian Twist (Bodyweight)']};
+const WMAIN=new Set(['squat','squat2','single','hinge','push','push2','ohp','ohp2','pull','pull2','row','row2']);
+const WDAYS={
+  2:[['Full Body A','push',['squat','push','row','hinge','side','core']],['Full Body B','legs',['single','ohp','pull','push2','ham','core2']]],
+  3:[['Full Body A','push',['squat','push','row','ham','side','core']],['Full Body B','legs',['hinge','ohp','pull','single','bi','core2']],['Full Body C','push-s',['squat2','push2','row2','glute','rear','tri']]],
+  4:[['Upper A','push',['push','row','ohp','pull','side','bi']],['Lower A','legs',['squat','hinge','calf','core']],['Upper B','push-s',['push2','row2','ohp2','pull2','rear','tri']],['Lower B','legs-h',['single','ham','squat2','glute','core2']]]};
+const WPAT={2:[0,-1,-1,1,-1,-1,-1],3:[0,-1,1,-1,2,-1,-1],4:[0,1,-1,2,3,-1,-1]};
+function _welcomeProg(w){
+  const r=_welBuild(w,WDAYS[w.days],WPAT[w.days]);
+  // Too little equipment for upper/lower days: whole body four times instead
+  return w.days===4&&Object.values(r.p.plan).some(g=>g[0].ex.length<4)?_welBuild(w,WDAYS[2],[0,1,-1,0,1,-1,-1],true):r;
+}
+function _welBuild(w,D,pat,full){
+  const gear=[...w.gear], can=n=>w.place!=='home'||_canWith(n,gear,[]), miss=new Set(), used={};
+  const p={id:'prog_start_fb',name:(w.days===4&&!full?'Upper / Lower':'Full Body')+` · ${w.days} Days`,emoji:'💪',color:'#60a5fa',cyclePattern:pat.map(i=>i<0?'REST':D[i][0]),plan:{},planMeta:{},dayColors:{},nextInOrder:true,repsV1:true};
+  D.forEach(([dt,col,slots])=>{
+    const ex=[], meta={}; let heavy=0;
+    slots.forEach(k=>{
+      const n=WS[k].find(x=>can(x)&&!ex.includes(x)); if(!n){ if(/^(pull|row)/.test(k)) miss.add('pull'); return; }
+      ex.push(n); used[n]=1;
+      const main=WMAIN.has(k), bw=/\(Bodyweight\)$/.test(n), bar=_gearOf(n)==='tower'; let m;
+      if(bw) m=bar?[3,5,12]:[3,8,20];
+      else if(!main) m=[3,10,15];
+      else if(w.goal==='strength') m=/\(BB\)$/.test(n)&&heavy<2?(heavy++,[4,4,6]):[3,6,10];
+      else m=[3,8,12];
+      if(w.goal==='fit'&&!main) m[0]=2;
+      meta[n]={sets:m[0],minReps:m[1],maxReps:m[2]};
+    });
+    p.plan[dt]=[{g:dt,ex}]; p.planMeta[dt]=meta; p.dayColors[dt]=col;
+  });
+  return {p,noPull:miss.has('pull'),used:Object.keys(used)};
+}
+let _wel=null;
+function _welcomeMaybe(){
+  if(_wel||_gate||!OWNER||_access!=='member'||!_okS||!_okM||!_srvLive||activeWorkout) return;
+  if(PROFILE.welcomed||US.length||BW_LOG.length||PROGRAM_SCHEDULE.length||PROGRAMS.some(p=>p.id!=='prog_start_fb')) return;
+  _wel={s:1,goal:'',days:0,place:'',gear:new Set(),start:todayStr()}; _welRender();
+}
+function _welSet(k,v){ _wel[k]=v; _welRender(); }
+function _welGear(k){ const g=_wel.gear; g.has(k)?g.delete(k):g.add(k); _welRender(); }
+function _welRender(){
+  const w=_wel, el=document.getElementById('welcome'), top=el.scrollTop, gn=(PROFILE.name||'').split(' ')[0];
+  const opt=(k,v,t,x)=>`<button onclick="_welSet('${k}',${typeof v==='number'?v:`'${v}'`})" style="display:block;width:100%;text-align:left;padding:15px 16px;margin-bottom:10px;border-radius:14px;border:1.5px solid ${w[k]===v?'var(--accent)':'var(--border)'};background:${w[k]===v?'rgba(212,255,58,.08)':'var(--bg3)'};color:var(--text);font-family:inherit;cursor:pointer"><div style="font-size:16px;font-weight:700">${t}</div><div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.4">${x}</div></button>`;
+  const chip=(on,t,js)=>`<button onclick="${js}" style="padding:9px 13px;border-radius:20px;border:1.5px solid ${on?'var(--accent)':'var(--border)'};background:${on?'rgba(212,255,58,.08)':'var(--bg3)'};color:${on?'var(--text)':'var(--text2)'};font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${t}</button>`;
+  let h='',ok=true,next='Next';
+  const H=(t,x)=>`<div style="font-size:26px;font-weight:800;line-height:1.15;margin-bottom:8px">${t}</div><div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:20px">${x}</div>`;
+  if(w.s===1){ ok=!!w.goal; h=H(`Welcome${gn?', '+_esc(gn):''}`,'Three short questions, then you have a program. What do you want most?')+Object.entries(WG).map(([k,v])=>opt('goal',k,v[1],v[2])).join(''); }
+  if(w.s===2){ ok=!!w.days; h=H('How many days a week?','Choose what you can keep up in a normal week. Which days doesn\'t matter.')+opt('days',2,'2 days','Whole body, two different workouts')+opt('days',3,'3 days','Whole body, three different workouts')+opt('days',4,'4 days','Upper body and lower body, twice each'); }
+  if(w.s===3){ ok=!!w.place; h=H('Where do you train?','You can switch at any time with the button next to the logo.')+opt('place','gym','🏋️ Gym','All exercises')+opt('place','home','🏠 Home','Only exercises you can do with what you have');
+    if(w.place==='home') h+=`<div class="eyebrow" style="margin:14px 0 9px">Tap what you have</div><div style="display:flex;flex-wrap:wrap;gap:8px">${GEAR.map(([k,t])=>chip(w.gear.has(k),t,`_welGear('${k}')`)).join('')}</div><div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">Nothing? Then you get a bodyweight program. You can add other equipment later in Profile → Where I train.</div>`; }
+  if(w.s===4){ const r=_welcomeProg(w), t=todayStr(); next='Start this program'; let mon=_addDays(t,1); while(new Date(mon+'T00:00:00').getDay()!==1) mon=_addDays(mon,1);
+    h=H(_esc(r.p.name),'Made from your answers. You can change every exercise later.')
+      +Object.keys(r.p.plan).map(dt=>`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:14px;padding:13px 15px;margin-bottom:10px"><div style="font-size:14px;font-weight:700;margin-bottom:6px">${dt}</div>${r.p.plan[dt][0].ex.map(n=>{ const m=r.p.planMeta[dt][n]; return `<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--text2);padding:3px 0"><span>${_esc(n)}</span><span style="white-space:nowrap;color:var(--text3)">${m.sets} × ${m.minReps}–${m.maxReps}</span></div>`; }).join('')}</div>`).join('')
+      +(r.noPull?`<div style="font-size:13px;color:var(--amber);line-height:1.5;margin:4px 0 12px">Your back gets little work, because pulling exercises need equipment. A pull-up bar or dumbbells would solve that.</div>`:'')
+      +`<div class="eyebrow" style="margin:16px 0 9px">First day</div><div style="display:flex;flex-wrap:wrap;gap:8px">${[['Today',t],['Tomorrow',_addDays(t,1)],['Monday '+_fmtShort(mon),mon]].filter((x,i)=>i<2||x[1]!==_addDays(t,1)).map(([a,d])=>chip(w.start===d,a,`_welSet('start','${d}')`)).join('')}</div>
+      <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">The program runs for 8 weeks. Start with weights that feel easy, the app tells you when to add more. If you have pain, an injury or a medical condition, ask a doctor or physio first.</div>`; }
+  el.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:22px 20px 36px;min-height:100%;box-sizing:border-box;display:flex;flex-direction:column">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:22px"><div style="display:flex;gap:5px">${[1,2,3,4].map(i=>`<span style="width:26px;height:4px;border-radius:2px;background:${i<=w.s?'var(--accent)':'var(--border)'}"></span>`).join('')}</div><button onclick="welcomeSkip()" style="background:none;border:none;color:var(--text2);font-family:inherit;font-size:13px;font-weight:600;padding:8px 0 8px 16px;cursor:pointer">Skip</button></div>
+    <div style="flex:1">${h}</div>
+    <button class="v4btn primary" style="margin-top:22px${ok?'':';opacity:.35'}" ${ok?'':'disabled'} onclick="${w.s===4?'welcomeDone()':`_wel.s++;_welRender();document.getElementById('welcome').scrollTop=0`}">${next}</button>
+    ${w.s>1?`<button class="v4btn ghost" style="margin-top:10px" onclick="_wel.s--;_welRender();document.getElementById('welcome').scrollTop=0">Back</button>`:''}</div>`;
+  el.style.display='block'; el.scrollTop=top;
+}
+function _welClose(keys){
+  PROFILE.welcomed=true; localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE)); metaPush(['profile',...keys]);
+  _wel=null; document.getElementById('welcome').style.display='none'; refreshActiveView();
+}
+function welcomeSkip(){ _welClose([]); _toast('You can choose a program on Today'); }
+function welcomeDone(){
+  const w=_wel; if(!w) return; const r=_welcomeProg(w), i=PROGRAMS.findIndex(p=>p.id===r.p.id);
+  if(w.start<todayStr()) w.start=todayStr();
+  if(i>=0) PROGRAMS[i]=r.p; else PROGRAMS.push(r.p);
+  r.used.forEach(n=>{ if(!EX_LIBRARY.some(e=>e.name===n)) EX_LIBRARY.push({name:n,type:'reps',group:bmRegion(n)}); });
+  PROGRAM_SCHEDULE.push({id:'sched_'+Date.now(),programId:r.p.id,startDate:w.start,startCycleNum:1,endDate:_addDays(w.start,56)});
+  PROFILE.goal=WG[w.goal][0]; PROFILE.place=w.place; if(w.place==='home') PROFILE.homeGear=[...w.gear];
+  localStorage.setItem('tr-programs-v1',JSON.stringify(PROGRAMS)); localStorage.setItem('tr-exlib-v1',JSON.stringify(EX_LIBRARY)); localStorage.setItem('tr-prog-sched-v1',JSON.stringify(PROGRAM_SCHEDULE));
+  _welClose(['programs','exLib','programSchedule']);
+  _toast(w.start===todayStr()?r.p.name+' started':`${r.p.name} starts ${_fmtShort(w.start)}`);
 }
 
 // ── STARTER PROGRAM for a new account (v109) ───────────────────────────────
