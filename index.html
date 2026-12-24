@@ -2812,14 +2812,16 @@ function closeLibrary() {
 let _lib={q:'',m:null,showCat:false};
 const LIB_REGIONS=['Chest','Back','Shoulders','Arms','Legs','Core','Other'];
 // v100: equipment groups, from the "(…)" part of the name
-const LIB_EQUIP=['Barbell','Dumbbells','Machine','Cable','Bodyweight','Other'];
+const LIB_EQUIP=['Barbell','Dumbbells','Kettlebells','Machine','Cable','Bands','Bodyweight','Other'];
 function libEquip(n){
   const t=_tool(n).toLowerCase();
   if(/^(bb|barbell|ez|ez.?bar|trap.?bar)$/.test(t)) return 'Barbell';
-  if(/^(db|dumbbells?|kb|kettlebell)$/.test(t)) return 'Dumbbells';
+  if(/^(db|dumbbells?)$/.test(t)) return 'Dumbbells';
+  if(/^(kb|kettlebells?)$/.test(t)) return 'Kettlebells';
+  if(/band/.test(t)) return 'Bands';
   if(/machine|smith|attachment|hammer/.test(t)) return 'Machine';
   if(/cable|rope/.test(t)) return 'Cable';
-  if(/bodyweight|bw|ab wheel|band/.test(t)) return 'Bodyweight';
+  if(/bodyweight|bw|ab wheel/.test(t)) return 'Bodyweight';
   return 'Other';
 }
 // ── WHERE I TRAIN (v111) ───────────────────────────────────────────────────
@@ -2858,7 +2860,7 @@ function _gearLine(hidden,redraw){
 function _progNeedsGym(p){ return [...new Set(_progExercises(p).flatMap(g=>g.ex))].filter(n=>!_canDo(n)); }
 let _placeDraft=null;
 function openPlaceSheet(){ _placeDraft={place:PROFILE.place==='home'?'home':'gym',gear:new Set(_homeGear()),my:_myGear().map(m=>({...m,ex:[...(m.ex||[])]})),step:null}; _renderPlace(); document.getElementById('add-day-sheet').classList.add('open'); }
-const _allExKnown=()=>{ const u=libVisible().map(e=>e.name); return [...u,...bmCatalogNew(u)]; };
+const _allExKnown=()=>{ const u=[...new Set([...libVisible().map(e=>e.name),...PROGRAMS.filter(p=>!p.deleted).flatMap(p=>_progExercises(p).flatMap(g=>g.ex)).map(_renEx)])]; /* also exercises that are only in a program */ return [...u,...bmCatalogNew(u)]; };
 function _renderPlace(){
   const d=_placeDraft; if(d.step){ _renderGearEx(); return; }
   const big=(k,ic,t,x)=>`<button onclick="_placeDraft.place='${k}';_renderPlace()" style="flex:1;padding:14px 10px;border-radius:12px;border:1.5px solid ${d.place===k?'var(--accent)':'var(--border)'};background:${d.place===k?'rgba(212,255,58,.08)':'var(--bg3)'};color:var(--text);font-family:inherit;cursor:pointer;text-align:left"><div style="font-size:15px;font-weight:700">${ic} ${t}</div><div style="font-size:11px;color:var(--text3);margin-top:3px;line-height:1.35">${x}</div></button>`;
@@ -3390,13 +3392,13 @@ function _heroExRows(exList,dayType,dateStr,limit){
     let targetHtml=`<span style="color:var(--text4)">—</span>`;
     const _pr=_cp?progressionFor(e,_cp.prog,dayType):null;
     if(_pr){
-      const wt=x=>_pr.kind==='bw'?(x>0?'+'+x+'kg':'BW'):x+'kg';
+      const wt=x=>_pr.kind==='reps'?'Band':_pr.kind==='bw'?(x>0?'+'+x+'kg':'BW'):x+'kg';
       const dl=_inDeload(_cp.prog,dateStr);
       const tb0=!dl&&_inTest(_cp.prog,dateStr)?exBest(e)?.best:null;
       targetHtml=tb0
         ?`<div style="font-size:13px;font-weight:700;color:var(--amber)">${_esc(setText(_pr.kind,tb0))}</div><div style="font-size:9px;color:var(--text3);margin-top:1px;font-family:var(--fm)">best · test week</div>`
         :_pr.ready&&!dl
-        ?`<div style="font-size:13px;font-weight:700;color:var(--green)">↑ ${wt(_pr.next)}</div><div style="font-size:9px;color:var(--text3);margin-top:1px;font-family:var(--fm)">${_pr.test?'from your test':`all sets hit ${_pr.meta.maxReps}`}</div>`
+        ?`<div style="font-size:13px;font-weight:700;color:var(--green)">↑ ${_alt(e)?'next '+(_alt(e)==='band'?'band':'KB'):wt(_pr.next)}</div><div style="font-size:9px;color:var(--text3);margin-top:1px;font-family:var(--fm)">${_pr.test?'from your test':`all sets hit ${_pr.meta.maxReps}`}</div>`
         :`<div style="font-size:13px;font-weight:700">${wt(_pr.w)}</div><div style="font-size:9px;color:var(--text3);margin-top:1px;font-family:var(--fm)">${dl?'deload · 2 sets':`aim ${_pr.meta.maxReps} reps`}</div>`;
     } else if(prev){
       if(!bw&&!tb&&prev.w>0){
@@ -4341,7 +4343,7 @@ function renderFocusExercise(ex,ei,total){
         <button class="fstep-btn" onclick="adjSet(${ei},${aSi},'r',1)">+1</button>
         <button class="fstep-btn minor" onclick="adjSet(${ei},${aSi},'r',5)">+5</button>
       </div>
-      <div class="flbl"><span>Weight</span><span class="flbl-prev">${prevSet&&prevSet.w?`Last: ${prevSet.w} kg`:'Bodyweight or 0'}</span></div>
+      <div class="flbl"><span>Weight</span><span class="flbl-prev">${prevSet&&prevSet.w?`Last: ${prevSet.w} kg`:_alt(ex.name)==='band'?'Kg on the band, or 0':'Bodyweight or 0'}</span></div>
       <div class="fstepper">
         <button class="fstep-btn minor" onclick="adjSet(${ei},${aSi},'w',-5)">−5</button>
         <button class="fstep-btn" onclick="adjSet(${ei},${aSi},'w',-2.5)">−2.5</button>
@@ -4901,7 +4903,7 @@ function finishCheckHtml(){
     const topR=Math.max(0,...work.filter(st=>(+st.w||0)===topW).map(st=>+st.r||0));
     const lt=c.last; if(lt){ const lr=Math.max(0,...lt.sets.filter(st=>(+st.w||0)===lt.topW).map(st=>+st.r||0));
       if(topW>lt.topW||(topW===lt.topW&&topR>lr)) upToday.push(`${_shortName(ex.name)} ${topW>lt.topW?_kgTxt(c,lt.topW)+' → '+_kgTxt(c,topW):'+'+(topR-lr)+' rep'+(topR-lr!==1?'s':'')}`); }
-    if(!c.testDay&&_isReady(work,topW,c.meta,c.sets)) raise.push(`${_shortName(ex.name)} → ${_kgTxt(c,+(topW+c.step).toFixed(1))}`);
+    if(!c.testDay&&_isReady(work,topW,c.meta,c.sets)) raise.push(`${_shortName(ex.name)} → ${_alt(ex.name)?_altUp(_alt(ex.name)):_kgTxt(c,+(topW+c.step).toFixed(1))}`);
   });
   const go=(o)=>`<button class="cz-go" onclick="closeFinishModal();setTimeout(()=>document.getElementById('fexb-${o.ei}')?.scrollIntoView({behavior:'smooth',block:'start'}),50)">${_esc(_shortName(o.nm))}${o.of?` · ${o.n}/${o.of}`:''}</button>`;
   let h='';
@@ -5700,9 +5702,13 @@ function _jsq(s){return _esc(String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")
 // v112: a line in the body log has a weight, a waist size, or both
 const _bwList=()=>(BW_LOG||[]).filter(e=>e&&+e.w>0), _waistList=()=>(BW_LOG||[]).filter(e=>e&&+e.waist>0);
 function latestBodyweight(){ const l=_bwList(); return l.length?l[l.length-1].w:((PROFILE&&PROFILE.weight)||0); }
+// v117: kettlebells and bands come in fixed sizes, so the advice is "the next one" instead of a number of kg
+function _alt(name){ return /\(Band\)\s*$/i.test(name)?'band':/\((KB|Kettlebells?)\)\s*$/i.test(name)?'kb':''; }
+const _altUp=a=>a==='band'?'stronger band':'heavier kettlebell', _altDn=a=>a==='band'?'a lighter band':'a lighter kettlebell';
 function exKind(name){
   if(isTimeBased(name)) return 'time';
   if(/\(Bodyweight/.test(name)) return 'bw';
+  if(_alt(name)==='band'&&_noLoadEver(name)) return 'reps'; // v117: a band without kg is scored by reps
   // v97: your own exercise logged only without weight (e.g. "Dips") is scored as bodyweight
   return _noLoadEver(name)?'bw':'load';
 }
@@ -5720,13 +5726,14 @@ function e1rm(w,r){ w=+w||0; r=+r||0; if(w<=0||r<=0) return 0; return w*(1+Math.
 function _bwRef(){ return latestBodyweight()||75; }
 function setScore(kind,s){
   const r=+s.r||0, w=+s.w||0;
-  if(kind==='time') return r;
+  if(kind==='time'||kind==='reps') return r;
   if(kind==='bw') return r>0?e1rm(_bwRef()+w,r):0;
   return e1rm(w,r);
 }
 function setText(kind,s){
   const r=+s.r||0, w=+s.w||0;
   if(kind==='time') return r+'s';
+  if(kind==='reps') return r+' reps';
   if(kind==='bw') return (w>0?'+'+w+'kg':'BW')+' × '+r;
   return w+' × '+r;
 }
@@ -5734,6 +5741,7 @@ function setText(kind,s){
 function setsText(kind,sets){
   if(!sets.length) return '';
   if(kind==='time') return sets.map(s=>(+s.r||0)+'s').join(' / ');
+  if(kind==='reps') return sets.map(s=>+s.r||0).join('/')+' reps';
   const ws=[...new Set(sets.map(s=>+s.w||0))];
   if(ws.length===1){
     const w=ws[0], reps=sets.map(s=>+s.r||0).join('/');
@@ -5819,9 +5827,9 @@ function progressionFor(name, prog, dt){
   const need=meta.sets||3;
   const ready=_isReady(last.sets,last.topW||0,meta,need);
   const w=last.topW||0, step=progStep(name);
-  const next=ready?+(w+step).toFixed(1):w;
+  const next=ready&&!_alt(name)?+(w+step).toFixed(1):w;
   // After a test: a weight you can do for the top of the range with 2 reps left, at most 20% above the last normal weight
-  if(test&&kind==='load'&&w>0){
+  if(test&&kind==='load'&&w>0&&!_alt(name)){
     const tw=+(Math.floor(Math.min(test.score/(1+(meta.maxReps+2)/30),w*1.2)/step+1e-9)*step).toFixed(1);
     if(tw>next) return {ready:true,test,last,meta,w,next:tw,kind};
   }
@@ -5866,7 +5874,7 @@ function _wkCoach(ei){
   const ex=activeWorkout.exercises[ei]; if(!ex) return null;
   return coachFor(ex.name,activeWorkout.date,activeWorkout.dayType);
 }
-const _kgTxt=(c,w)=>c.kind==='bw'?(w>0?'+'+w+' kg':'bodyweight'):w+' kg';
+const _kgTxt=(c,w)=>c.kind==='reps'||(_alt(c.name||'')==='band'&&!(w>0))?'your band':c.kind==='bw'?(w>0?'+'+w+' kg':'bodyweight'):w+' kg';
 function coachTargetHtml(c,ex){
   if(!c) return '';
   const m=c.meta, rng=m.minReps===m.maxReps?m.maxReps:`${m.minReps}–${m.maxReps}`;
@@ -5874,12 +5882,13 @@ function coachTargetHtml(c,ex){
   const prog=ex?` <span class="cz-n">${work}/${c.sets} sets</span>`:'';
   let main, sub='', cls='';
   if(c.deload){ main=`Deload · ${c.sets} × ${rng}${c.w!=null?' · '+_kgTxt(c,c.w):''}`; sub='same weight, stop 2–3 reps before failure'; cls='dl'; }
-  else if(c.first){ main=`Target · ${c.sets} × ${rng} reps`; sub='first time in this program: find a weight you can do for '+m.maxReps; }
+  else if(c.first){ main=`Target · ${c.sets} × ${rng} reps`; sub=`first time in this program: find a ${_alt(c.name)==='band'?'band':_alt(c.name)==='kb'?'kettlebell':'weight'} you can do for ${m.maxReps}`; }
   else if(c.testDay){ main=`Test week · your best: ${c.best?setText(c.kind,c.best):'—'}`; sub=`warm up, then 1–2 top sets and stop when your form breaks · normal weight is ${_kgTxt(c,c.w)}`; }
+  else if(c.up&&_alt(c.name)){ const a=_alt(c.name); main=`↑ Today · ${c.sets} × ${rng} · ${_altUp(a)}`; sub=`last time ${_kgTxt(c,c.lastW)} hit ${m.maxReps}+ reps, so take the next one · don't have it? add reps, lower in 3 s, pause 1 s`; cls='up'; }
   else if(c.up&&c.fromTest){ main=`↑ Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`new working weight from your test (${setText(c.kind,c.fromTest.best)}) · before the test: ${_kgTxt(c,c.lastW)}`; cls='up'; }
   else if(c.up&&c.kind==='load'&&c.w-c.lastW>c.lastW*0.2){ main=`↑ Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`big jump from ${_kgTxt(c,c.lastW)}: fewer reps is normal · too heavy? stay at ${_kgTxt(c,c.lastW)} and build to ${m.maxReps+5} reps first`; cls='up'; }
   else if(c.up){ main=`↑ Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`last time ${_kgTxt(c,c.lastW)} hit ${m.maxReps}+ reps, so go up · no heavier weight? add reps, lower in 3 s, pause 1 s`; cls='up'; }
-  else { main=`Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`stay at this weight and aim for ${m.maxReps} reps on every set`; }
+  else { main=`Today · ${c.sets} × ${rng} · ${_kgTxt(c,c.w)}`; sub=`stay at ${_alt(c.name)==='band'?'this band':'this weight'} and aim for ${m.maxReps} reps on every set`; }
   return `<div class="cz-target ${cls}"><div class="cz-main">${_esc(main)}${prog}</div><div class="cz-sub">${_esc(sub)}</div></div>`;
 }
 // One-line verdict after a set is ticked
@@ -5891,6 +5900,10 @@ function setVerdict(c,ex,st){
   const tail=` · working set ${k} of ${c.sets}`;
   if(c.deload) return {cls:'',msg:`Deload set ✓ — keep it easy`+tail};
   if(c.testDay) return {cls:'',msg:`Test set ✓ — ${setText(c.kind,st)}. Your next working weight is worked out from this test`};
+  const alt=_alt(c.name);
+  if(alt&&r>=m.maxReps+2) return {cls:'up',msg:`Too easy (${r} reps) — take a ${_altUp(alt)} ${k<c.sets?'for the next set':'next time'}`+tail};
+  if(alt&&r>=m.maxReps) return {cls:'up',msg:`Top of range ✓ — all sets at ${m.maxReps} = ${_altUp(alt)} next time`+tail};
+  if(alt&&r<m.minReps) return {cls:'warn',msg:`Below range (${m.minReps}–${m.maxReps}) — take ${_altDn(alt)} if form breaks`+tail};
   if(r>=m.maxReps+2) return {cls:'up',msg:(c.kind==='bw'&&w<=0?`Too easy (${r} reps) — add weight next time`:`Too easy (${r} reps) — go up ${c.step} kg ${k<c.sets?'on the next set':'next time'}`)+tail};
   if(r>=m.maxReps) return {cls:'up',msg:`Top of range ✓ — all sets at ${m.maxReps} = weight goes up next time`+tail};
   if(r>=m.minReps) return {cls:'',msg:`In range ✓ — push for ${m.maxReps}`+tail};
@@ -5934,6 +5947,13 @@ const BM_TIP={chest:'Push-Ups or Cable Fly',frontDelt:'Overhead Press',sideDelt:
   quads:'Leg Extension or Leg Press',hamstrings:'Leg Curl',calves:'Calf Raises'};
 // First matching rule wins (order matters)
 const BM_RULES=[
+  [/kettlebell swing/, ['glutes','hamstrings'],['lowerBack','forearms']],
+  [/clean (and|&) press/, ['frontDelt','glutes'],['hamstrings','traps','triceps']],
+  [/turkish|get.?up$/, ['abs','frontDelt'],['obliques','glutes']],
+  [/^halo/, ['frontDelt','sideDelt'],['abs']],
+  [/suitcase carry/, ['obliques','forearms'],['traps']],
+  [/pull.?apart/, ['rearDelt'],['traps']],
+  [/lateral walk/, ['glutes'],[]],
   [/rear.?delt|reverse fly|face pull/, ['rearDelt'],['traps']],
   [/upright row/, ['sideDelt','traps'],['biceps']],
   [/lateral raise|side raise|y.raise/, ['sideDelt'],[]],
@@ -6182,9 +6202,14 @@ const BM_CATALOG=[
  'Lunge (DB)','Step-Up (DB)','Romanian Deadlift (BB)','Romanian Deadlift (DB)','Leg Curl (Machine)','Nordic Curl (Bodyweight)','Leg Extension (Machine)','Hip Thrust (BB)',
  'Glute Bridge (Bodyweight)','Hip Abduction (Machine)','Hip Adduction (Machine)','Standing Calf Raises (Machine)','Seated Calf Raises (Machine)','Air Squat (Bodyweight)','Wall Sit (Bodyweight)',
  'Plank (Bodyweight)','Side Plank (Bodyweight)','Crunch (Machine)','Cable Crunch (Cable)','Hanging Knee Raise (Bodyweight)','Hanging Leg Raise (Bodyweight)','Ab Wheel (Bodyweight)',
- 'Russian Twist (Bodyweight)','Cable Woodchop (Cable)','Pallof Press (Cable)','Dead Bug (Bodyweight)','L-Sit (Bodyweight)'
+ 'Russian Twist (Bodyweight)','Cable Woodchop (Cable)','Pallof Press (Cable)','Dead Bug (Bodyweight)','L-Sit (Bodyweight)',
+ // v117: kettlebells and resistance bands
+ 'Kettlebell Swing (KB)','Goblet Squat (KB)','Sumo Deadlift (KB)','Romanian Deadlift (KB)','Reverse Lunge (KB)','Overhead Press (KB)','Clean and Press (KB)','Floor Press (KB)','Single-Arm Row (KB)',
+ 'Bicep Curl (KB)','Overhead Triceps (KB)','Halo (KB)','Turkish Get-Up (KB)','Russian Twist (KB)','Suitcase Carry (KB)',
+ 'Squat (Band)','Romanian Deadlift (Band)','Leg Curl (Band)','Glute Bridge (Band)','Lateral Walk (Band)','Chest Press (Band)','Overhead Press (Band)','Lateral Raise (Band)','Lat Pulldown (Band)','Seated Row (Band)',
+ 'Face Pull (Band)','Pull-Apart (Band)','Bicep Curl (Band)','Triceps Pushdown (Band)','Pallof Press (Band)','Woodchop (Band)'
 ];
-const BM_CAT_TIME=new Set(['Plank (Bodyweight)','Side Plank (Bodyweight)','Dead Hang (Bodyweight)','Wall Sit (Bodyweight)','L-Sit (Bodyweight)','Farmer Carry (DB)']);
+const BM_CAT_TIME=new Set(['Plank (Bodyweight)','Side Plank (Bodyweight)','Dead Hang (Bodyweight)','Wall Sit (Bodyweight)','L-Sit (Bodyweight)','Farmer Carry (DB)','Suitcase Carry (KB)']);
 const BM_REGION={chest:'Chest',frontDelt:'Shoulders',sideDelt:'Shoulders',rearDelt:'Shoulders',traps:'Back',lats:'Back',lowerBack:'Back',
   biceps:'Arms',triceps:'Arms',forearms:'Arms',quads:'Legs',hamstrings:'Legs',glutes:'Legs',calves:'Legs',abs:'Core',obliques:'Core'};
 function bmRegion(name){ const p=bmMuscles(name).p[0]; return p?BM_REGION[p]:'Custom'; }
@@ -6386,7 +6411,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v116';
+const APP_VERSION='v117';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -6681,7 +6706,7 @@ function renderBlockTab(){
       <div class="eyebrow" style="color:var(--green)">↑ Ready to add weight</div>
       ${ready.length?`<div class="pg-rows">${ready.map(r=>`<div class="pg-row" onclick="openLift('${_jsq(r.nm)}')">
         <div><div class="pg-n">${_esc(_shortName(r.nm))}</div><div class="pg-s">${r.p.test?`tested ${_esc(setText(r.p.kind,r.p.test.best))} · new working weight`:`last ${_esc(r.p.last.txt)} · hit ${r.p.meta.maxReps} on all sets`}</div></div>
-        <div class="pg-v" style="color:var(--green)">${wTxt(r.p,r.p.w)} → ${wTxt(r.p,r.p.next)}</div></div>`).join('')}</div>`
+        <div class="pg-v" style="color:var(--green)">${_alt(r.nm)?'→ '+_altUp(_alt(r.nm)):wTxt(r.p,r.p.w)+' → '+wTxt(r.p,r.p.next)}</div></div>`).join('')}</div>`
         :`<div style="font-size:12px;color:var(--text3);margin-top:8px">Nothing yet. A lift shows up here once every set reaches the top of its rep range.</div>`}
     </div>`;
     if(stalled.length) html+=`<div class="pg-card">
@@ -6780,13 +6805,13 @@ function renderProgressFor(name){
     <div style="margin:6px 0 12px"><div class="pg-big">${_esc(_shortName(name))}</div><div class="eyebrow" style="margin-top:4px">${_esc(_tool(name))} · ${bmMuscles(name).p.length?BM_M[bmMuscles(name).p[0]]:muscleOf(name)}</div></div>`+bmLiftHtml(name);
   if(!h.length){ content.innerHTML=head+`<div class="pg-card" style="text-align:center;color:var(--text3);font-size:13px">No sets logged yet.</div>`; return; }
   const best=exBest(name), last=h[h.length-1], prev=h.length>1?h[h.length-2]:null;
-  const pureBW=kind==='bw'&&h.every(e=>e.sets.every(s=>!(+s.w>0)));
+  const pureBW=kind==='reps'||kind==='bw'&&h.every(e=>e.sets.every(s=>!(+s.w>0)));
   const metricOf=e=>kind==='time'?e.best.r:pureBW?Math.max(...e.sets.map(s=>+s.r||0)):Math.round(e.score*10)/10;
   const unit=kind==='time'?'s':pureBW?' reps':' kg';
   const chg=prev?Math.round((metricOf(last)-metricOf(prev))*10)/10:null;
   const b=activeBlock(todayStr());
   let pTxt='';
-  if(b){ for(const g of _progExercises(b.prog)){ if(g.ex.includes(name)){ const p=progressionFor(name,b.prog,g.dt); if(p){ pTxt=p.ready?`<span style="color:var(--green)">↑ Next time: ${p.kind==='bw'?'+'+p.next+' kg':p.next+' kg'}</span> · ${p.test?`worked out from your test (${setText(p.kind,p.test.best)})`:`all sets hit ${p.meta.maxReps}`}`:`Next time: same weight, aim for ${p.meta.maxReps} reps on every set (${p.meta.sets||3} × ${p.meta.minReps}–${p.meta.maxReps})`; } break; } } }
+  if(b){ for(const g of _progExercises(b.prog)){ if(g.ex.includes(name)){ const p=progressionFor(name,b.prog,g.dt); if(p){ pTxt=p.ready?`<span style="color:var(--green)">↑ Next time: ${_alt(name)?_altUp(_alt(name)):p.kind==='bw'?'+'+p.next+' kg':p.next+' kg'}</span> · ${p.test?`worked out from your test (${setText(p.kind,p.test.best)})`:`all sets hit ${p.meta.maxReps}`}`:`Next time: same weight, aim for ${p.meta.maxReps} reps on every set (${p.meta.sets||3} × ${p.meta.minReps}–${p.meta.maxReps})`; } break; } } }
   content.innerHTML=head+`
     ${pTxt?`<div class="pg-banner" style="background:var(--bg2);border:1px solid var(--border);font-size:12px">${pTxt}</div>`:''}
     <div class="pg-tiles" style="margin:0 0 10px">
@@ -7038,6 +7063,7 @@ function renderProfile() {
         const trendColor=up>0.05?'var(--green)':up<-0.05?'var(--red)':'var(--text3)';
         const equip=_tool(nm);
         const bigVal=kind==='time'?`${best.best.r}<span class="pr-trophy-unit">s</span>`
+          :kind==='reps'?`${best.best.r}<span class="pr-trophy-unit">reps</span>`
           :kind==='bw'?(+best.best.w>0?`+${best.best.w}<span class="pr-trophy-unit">kg</span>`:`${best.best.r}<span class="pr-trophy-unit">reps</span>`)
           :`${best.best.w}<span class="pr-trophy-unit">kg</span>`;
         return`<div class="pr-trophy-card" onclick="openLift('${_jsq(nm)}')">
@@ -7806,15 +7832,15 @@ function _applyABSpec(prog){
 // Three short questions, once per account, then a program that fits the answers and the equipment.
 const WG={muscle:['Hypertrophy','Build muscle','Medium weights, 8–12 reps'],strength:['Strength','Get stronger','Heavier main lifts, fewer reps'],fit:['General Fitness','Get fit and stay healthy','Shorter workouts, whole body']};
 const WS={ // for each place in a workout: the first exercise the person can do
-  squat:['Back Squat (BB)','Leg Press (Machine)','Goblet Squat (DB)','Air Squat (Bodyweight)'], squat2:['Leg Press (Machine)','Front Squat (BB)','Goblet Squat (DB)','Air Squat (Bodyweight)'],
-  single:['Bulgarian Split Squat (DB)','Walking Lunges (BB)','Reverse Lunges (Bodyweight)'], hinge:['Romanian Deadlift (BB)','Romanian Deadlift (DB)','Glute Bridge (Bodyweight)'],
-  ham:['Leg Curl (Machine)','Leg Curl (Bench Attachment)','Hip Thrust (BB)','Romanian Deadlift (DB)','Glute Bridge (Bodyweight)'], glute:['Hip Thrust (BB)','Step-Up (DB)','Glute Bridge (Bodyweight)'],
-  push:['Bench Press (BB)','Bench Press (DB)','Chest Press (Machine)','Push-Ups (Bodyweight)'], push2:['Incline Press (DB)','Incline Press (BB)','Chest Press (Machine)','Push-Ups (Bodyweight)'],
-  ohp:['Overhead Press (BB)','Overhead Press (DB)','Shoulder Press (Machine)','Pike Push-Ups (Bodyweight)'], ohp2:['Overhead Press (DB)','Shoulder Press (Machine)','Overhead Press (BB)','Pike Push-Ups (Bodyweight)'],
-  pull:['Lat Pulldown (Machine)','Pull-Ups (Bodyweight)','Bent Over Row (BB)','Bent Over Row (DB)','Cable Row (Cable)'], pull2:['Lat Pulldown (Machine)','Chin-Ups (Bodyweight)','Single-Arm Row (DB)','Bent Over Row (BB)','Cable Row (Cable)'],
-  row:['Bent Over Row (BB)','Single-Arm Row (DB)','Cable Row (Cable)','Seated Row (Machine)','Pull-Ups (Bodyweight)'], row2:['Cable Row (Cable)','Seated Row (Machine)','Single-Arm Row (DB)','Bent Over Row (BB)','Chin-Ups (Bodyweight)'],
-  side:['Lateral Raises (DB)','Lateral Raise (Cable)'], rear:['Rear-Delt Raises (DB)','Reverse Fly (Machine)'], bi:['Bicep Curl (DB)','Bicep Curl (BB)','Cable Curl (Cable)'],
-  tri:['Tricep Pushdown (Cable)','Single-Arm Overhead Triceps (DB)','Skull Crusher (BB)','Dips (Bodyweight)','Chair Dips (Bodyweight)'], calf:['Standing Calf Raises (Machine)','Standing Calf Raises (DB)'],
+  squat:['Back Squat (BB)','Leg Press (Machine)','Goblet Squat (DB)','Goblet Squat (KB)','Squat (Band)','Air Squat (Bodyweight)'], squat2:['Leg Press (Machine)','Front Squat (BB)','Goblet Squat (DB)','Goblet Squat (KB)','Squat (Band)','Air Squat (Bodyweight)'],
+  single:['Bulgarian Split Squat (DB)','Walking Lunges (BB)','Reverse Lunge (KB)','Reverse Lunges (Bodyweight)'], hinge:['Romanian Deadlift (BB)','Romanian Deadlift (DB)','Romanian Deadlift (KB)','Romanian Deadlift (Band)','Glute Bridge (Bodyweight)'],
+  ham:['Leg Curl (Machine)','Leg Curl (Bench Attachment)','Hip Thrust (BB)','Leg Curl (Band)','Romanian Deadlift (DB)','Sumo Deadlift (KB)','Glute Bridge (Bodyweight)'], glute:['Hip Thrust (BB)','Step-Up (DB)','Glute Bridge (Band)','Glute Bridge (Bodyweight)'],
+  push:['Bench Press (BB)','Bench Press (DB)','Chest Press (Machine)','Push-Ups (Bodyweight)'], push2:['Incline Press (DB)','Incline Press (BB)','Chest Press (Machine)','Chest Press (Band)','Floor Press (KB)','Push-Ups (Bodyweight)'],
+  ohp:['Overhead Press (BB)','Overhead Press (DB)','Shoulder Press (Machine)','Overhead Press (KB)','Overhead Press (Band)','Pike Push-Ups (Bodyweight)'], ohp2:['Overhead Press (DB)','Shoulder Press (Machine)','Overhead Press (BB)','Overhead Press (Band)','Overhead Press (KB)','Pike Push-Ups (Bodyweight)'],
+  pull:['Lat Pulldown (Machine)','Pull-Ups (Bodyweight)','Lat Pulldown (Band)','Bent Over Row (BB)','Bent Over Row (DB)','Cable Row (Cable)','Single-Arm Row (KB)'], pull2:['Lat Pulldown (Machine)','Chin-Ups (Bodyweight)','Lat Pulldown (Band)','Single-Arm Row (DB)','Bent Over Row (BB)','Cable Row (Cable)','Single-Arm Row (KB)'],
+  row:['Bent Over Row (BB)','Single-Arm Row (DB)','Cable Row (Cable)','Seated Row (Machine)','Single-Arm Row (KB)','Seated Row (Band)','Pull-Ups (Bodyweight)'], row2:['Cable Row (Cable)','Seated Row (Machine)','Single-Arm Row (DB)','Bent Over Row (BB)','Seated Row (Band)','Single-Arm Row (KB)','Chin-Ups (Bodyweight)'],
+  side:['Lateral Raises (DB)','Lateral Raise (Cable)','Lateral Raise (Band)'], rear:['Rear-Delt Raises (DB)','Reverse Fly (Machine)','Pull-Apart (Band)'], bi:['Bicep Curl (DB)','Bicep Curl (BB)','Cable Curl (Cable)','Bicep Curl (Band)','Bicep Curl (KB)'],
+  tri:['Tricep Pushdown (Cable)','Single-Arm Overhead Triceps (DB)','Skull Crusher (BB)','Triceps Pushdown (Band)','Overhead Triceps (KB)','Dips (Bodyweight)','Chair Dips (Bodyweight)'], calf:['Standing Calf Raises (Machine)','Standing Calf Raises (DB)'],
   core:['Hanging Knee Raise (Bodyweight)','Dead Bug (Bodyweight)'], core2:['Dead Bug (Bodyweight)','Russian Twist (Bodyweight)']};
 const WMAIN=new Set(['squat','squat2','single','hinge','push','push2','ohp','ohp2','pull','pull2','row','row2']);
 const WDAYS={
@@ -7837,7 +7863,7 @@ function _welBuild(w,D,pat,full){
       ex.push(n); used[n]=1;
       const main=WMAIN.has(k), bw=/\(Bodyweight\)$/.test(n), bar=_gearOf(n)==='tower'; let m;
       if(bw) m=bar?[3,5,12]:[3,8,20];
-      else if(!main) m=[3,10,15];
+      else if(_alt(n)||!main) m=main?[3,8,15]:[3,10,15];
       else if(w.goal==='strength') m=/\(BB\)$/.test(n)&&heavy<2?(heavy++,[4,4,6]):[3,6,10];
       else m=[3,8,12];
       if(w.goal==='fit'&&!main) m[0]=2;
@@ -7868,7 +7894,7 @@ function _welRender(){
   if(w.s===4){ const r=_welcomeProg(w), t=todayStr(); next='Start this program'; let mon=_addDays(t,1); while(new Date(mon+'T00:00:00').getDay()!==1) mon=_addDays(mon,1);
     h=H(_esc(r.p.name),'Made from your answers. You can change every exercise later.')
       +Object.keys(r.p.plan).map(dt=>`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:14px;padding:13px 15px;margin-bottom:10px"><div style="font-size:14px;font-weight:700;margin-bottom:6px">${dt}</div>${r.p.plan[dt][0].ex.map(n=>{ const m=r.p.planMeta[dt][n]; return `<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--text2);padding:3px 0"><span>${_esc(n)}</span><span style="white-space:nowrap;color:var(--text3)">${m.sets} × ${m.minReps}–${m.maxReps}</span></div>`; }).join('')}</div>`).join('')
-      +(r.noPull?`<div style="font-size:13px;color:var(--amber);line-height:1.5;margin:4px 0 12px">Your back gets little work, because pulling exercises need equipment. A pull-up bar or dumbbells would solve that.</div>`:'')
+      +(r.noPull?`<div style="font-size:13px;color:var(--amber);line-height:1.5;margin:4px 0 12px">Your back gets little work, because pulling exercises need equipment. A resistance band, a pull-up bar or dumbbells would solve that.</div>`:'')
       +`<div class="eyebrow" style="margin:16px 0 9px">First day</div><div style="display:flex;flex-wrap:wrap;gap:8px">${[['Today',t],['Tomorrow',_addDays(t,1)],['Monday '+_fmtShort(mon),mon]].filter((x,i)=>i<2||x[1]!==_addDays(t,1)).map(([a,d])=>chip(w.start===d,a,`_welSet('start','${d}')`)).join('')}</div>
       <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">The program runs for 8 weeks. Start with weights that feel easy, the app tells you when to add more. If you have pain, an injury or a medical condition, ask a doctor or physio first.</div>`; }
   el.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:22px 20px 36px;min-height:100%;box-sizing:border-box;display:flex;flex-direction:column">
