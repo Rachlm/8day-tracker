@@ -1244,6 +1244,8 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
 </div>
 
 <!-- ACCOUNT GATE (v109) -->
+<div id="levels" style="display:none;position:fixed;inset:0;z-index:5050;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
+<div id="view-as" style="display:none;position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:900;align-items:center;justify-content:space-between;gap:12px;background:#fbbf24;color:#0a0a0a;border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700"><span></span><button onclick="setViewAs('')" style="background:#0a0a0a;color:#fff;border:none;border-radius:8px;padding:8px 12px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer">Back to owner</button></div>
 <div id="privacy" style="display:none;position:fixed;inset:0;z-index:5100;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div id="welcome" style="display:none;position:fixed;inset:0;z-index:4900;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div id="gate" style="display:none;position:fixed;inset:0;z-index:5000;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
@@ -1425,6 +1427,12 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
       <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg>
       <div class="lbl">Where I train</div>
       <div class="val" id="profile-place-short">—</div>
+      <div class="arrow">›</div>
+    </div>
+    <div class="v4set-row" id="profile-level" onclick="openLevels()">
+      <svg viewBox="0 0 24 24"><path d="M12 3l2.700 5.600 6.100.800-4.500 4.200 1.100 6.100L12 16.800 6.600 19.700l1.100-6.100L3.200 9.400l6.100-.800z"/></svg>
+      <div class="lbl">Level</div>
+      <div class="val" id="profile-level-short">—</div>
       <div class="arrow">›</div>
     </div>
     <div class="v4set-row" onclick="openRestAlert()">
@@ -1653,6 +1661,16 @@ let _exVer = 0;
 let CUSTOM_CYCLE = _lsGet('tr-cycle-v1',null);
 let DAY_OVERRIDES = _lsObj('tr-day-ov-v1') || {};
 let PROFILE = _lsObj('tr-profile-v1') || {name:'',goal:'Hypertrophy'};
+// v119: own names for workout days (PROFILE.dayNames). Only the display changes; the stored day type stays, so history keeps linking.
+const _DN0={full:{...DAY_FULL_NAMES},disp:{...DAY_DISPLAY}};
+const _dnClean=n=>String(n||'').replace(/[<>"`]/g,'').replace(/\s+/g,' ').trim().slice(0,24);
+const _dnOwn=dt=>{ const m=PROFILE&&PROFILE.dayNames; return m&&typeof m==='object'&&typeof m[dt]==='string'?_dnClean(m[dt]):''; };
+function _dnShort(n){ if(n.length<=9) return n; const w=n.split(' '), l=w[w.length-1]; return w[0].slice(0,8)+(w.length>1&&l.length<=2?' '+l:''); }
+function _applyDayNames(){
+  [[DAY_FULL_NAMES,_DN0.full],[DAY_DISPLAY,_DN0.disp]].forEach(([o,z])=>{ Object.keys(o).forEach(k=>delete o[k]); Object.assign(o,z); });
+  Object.keys((PROFILE&&PROFILE.dayNames)||{}).forEach(dt=>{ const n=_dnOwn(dt); if(!n||dt==='REST') return; DAY_FULL_NAMES[dt]=n; DAY_DISPLAY[dt]={title:n,cat:(_DN0.disp[dt]||{}).cat||'',abbr:_dnShort(n)}; });
+}
+_applyDayNames();
 let activeWorkout = null;
 let wkInterval = null, restInterval = null, restSecs = 0;
 let BW_LOG = _lsArr('tr-bw-v1');
@@ -1672,7 +1690,7 @@ function _getEditPlan() {
 function _getEditCycle() {
   if(_editProgId){
     const p=PROGRAMS.find(prog=>prog.id===_editProgId);
-    if(p)return p.cyclePattern.map((dt,i)=>({idx:'D'+(i+1),dayType:dt,label:dt}));
+    if(p)return p.cyclePattern.map((dt,i)=>({idx:'D'+(i+1),dayType:dt,label:DAY_FULL_NAMES[dt]||dt}));
   }
   return activeCycle();
 }
@@ -2176,6 +2194,47 @@ async function initFirebase() {
 let _authOn=false, _accessStop=null, _access=(()=>{ try{ return localStorage.getItem('tr-access')||''; }catch(e){ return ''; } })();
 let _linking=false, _adminTried=false, _listening=false, PEOPLE=null, _peopleStop=null;
 const _isAdmin=()=>_access==='admin'&&!!OWNER;
+// ── LEVELS (v119) ─────────────────────────────────────────────────────────
+// Basic (free), Premium, VIP. Stored in people/<id> as plan + planUntil; only the owner can write those (server rules).
+// This decides what the screens show. Logging, history, backup and deleting the account are never locked.
+const LV={basic:'Basic',premium:'Premium',vip:'VIP',owner:'Owner'}, TRIAL_DAYS=30, BASIC_DAYS=90;
+let _viewAs='', _lvD=(()=>{ try{ return JSON.parse(localStorage.getItem('tr-level')||'null'); }catch(e){ return null; } })();
+const _isDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
+function _lvOf(x,today){ // {l:level, until:last day of Premium or ''}
+  const p=x&&x.plan, u=x&&_isDay(x.planUntil)?x.planUntil:'';
+  if(p==='vip') return {l:'vip',until:''};
+  if(p==='premium') return !u||u>=today?{l:'premium',until:u}:{l:'basic',until:''};
+  if(p==='basic') return {l:'basic',until:''};
+  const j=x&&_isDay(x.joined)?_addDays(x.joined,TRIAL_DAYS):''; // had access before the levels existed
+  return j&&j>=today?{l:'premium',until:j}:{l:'basic',until:''};
+}
+function _lvl(){
+  if(_isAdmin()) return _viewAs||'owner';
+  if(!OWNER) return 'owner';
+  return _lvD?_lvOf(_lvD,todayStr()).l:'premium'; // not known yet (first start): do not lock anything
+}
+const _full=()=>_lvl()!=='basic';
+function _setLevel(d){
+  _lvD={plan:d.plan||'',planUntil:d.planUntil||'',joined:d.joined||''};
+  try{ localStorage.setItem('tr-level',JSON.stringify(_lvD)); }catch(e){}
+}
+const _basicFrom=()=>_addDays(todayStr(),-BASIC_DAYS);
+function _lockRow(t,id){ return `<div class="lv-lock" onclick="openLevels()" style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--bg2);border:1px dashed var(--border);border-radius:14px;padding:13px 15px;margin-bottom:12px;cursor:pointer"><span style="font-size:12.5px;color:var(--text2);line-height:1.45">${t}</span><span style="font-size:11px;font-weight:700;color:var(--accent);white-space:nowrap">PREMIUM ›</span></div>`; }
+const LV_ROWS=[['Log workouts, rest timer, full history','✓','✓'],['Welcome and starter program','✓','✓'],['Home or gym, own equipment','✓','✓'],['Backup and delete your account','✓','✓'],['Programs of your own','1','No limit'],['Advice when to add weight','✓','✓'],['Test and deload weeks, stalled lifts','–','✓'],['Body map and muscle balance','–','✓'],['Charts and block reports','3 months','Everything']];
+function openLevels(why){
+  const l=_lvl(), me=_isAdmin()&&!_viewAs?{l:'owner',until:''}:_viewAs?{l:_viewAs,until:''}:_lvD?_lvOf(_lvD,todayStr()):{l,until:''};
+  const td='padding:10px 6px;border-bottom:1px solid var(--border);font-size:13px', g=document.getElementById('levels');
+  g.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:24px 20px 40px"><button onclick="document.getElementById('levels').style.display='none'" style="background:none;border:none;color:var(--accent);font-family:inherit;font-size:14px;font-weight:700;padding:6px 0;cursor:pointer">‹ Back</button>
+    <div style="font-size:24px;font-weight:800;margin:10px 0 6px">Levels</div>
+    ${why?`<div style="font-size:14px;color:var(--amber);line-height:1.5;margin-bottom:8px">${_esc(why)}</div>`:''}
+    <div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:14px">Your level: <b style="color:var(--text)">${LV[me.l]}</b>${me.until?` until ${_fmtLong(me.until)}`:''}</div>
+    <table style="width:100%;border-collapse:collapse"><tr><td style="${td}"></td><td style="${td};text-align:center;font-weight:700">Basic</td><td style="${td};text-align:center;font-weight:700;color:var(--accent)">Premium</td></tr>${LV_ROWS.map(r=>`<tr><td style="${td};color:var(--text2)">${r[0]}</td><td style="${td};text-align:center">${r[1]}</td><td style="${td};text-align:center">${r[2]}</td></tr>`).join('')}</table>
+    <div style="font-size:13px;color:var(--text2);line-height:1.55;margin-top:16px">${me.l==='basic'?'Want Premium? Ask the person who gave you access. ':me.l==='vip'?'VIP is Premium without an end date. ':me.until?'After that date you go to Basic. ':''}Nothing you saved is ever deleted when your level changes.</div></div>`;
+  g.style.display='block'; g.scrollTop=0;
+}
+function setViewAs(v){ if(!_isAdmin()) return; _viewAs=v; closeAdmin(); document.getElementById('levels').style.display='none';
+  const el=document.getElementById('view-as'); el.style.display=v?'flex':'none'; if(v) el.firstElementChild.textContent='You see the app as '+LV[v];
+  refreshActiveView(); if(v) switchView('today'); }
 function _setAccess(v){ _access=v; try{ localStorage.setItem('tr-access',v); }catch(e){} }
 function _stopSync(){ try{ if(unsubS)unsubS(); if(unsubM)unsubM(); }catch(e){} unsubS=unsubM=null; _listening=false; _srvLive=false; _syncIdle(); }
 function _onAuth(u){
@@ -2207,7 +2266,7 @@ function _onAuth(u){
       return;
     }
     if(st==='blocked'){ _setAccess('blocked'); _stopSync(); showGate('blocked'); return; }
-    if(st==='member'||st==='admin'){ if(OWNER===u.uid||!OWNER) _setAccess(st); _enter(u); }
+    if(st==='member'||st==='admin'){ if(OWNER===u.uid||!OWNER){ _setAccess(st); _setLevel(snap.data()); } _enter(u); }
   },err=>{ _lastSyncErr='account: '+_errTxt(err); if(OWNER===u.uid&&(_access==='member'||_access==='admin')) _enter(u); else showGate('error',_errTxt(err)); });
 }
 function _enter(u){
@@ -2259,7 +2318,7 @@ function _cleanAccount(){
   const c=_cleanMeta(m,US);
   US=US.filter(x=>!_isSeedSess(x)); _saveUS(); _clearPrCache();
   seeds.forEach(x=>{ _markSess(x.id,'del'); _pushSess(x.id); });
-  BW_LOG=c.bwLog; PROGRAMS=c.programs; PROFILE=c.profile;
+  BW_LOG=c.bwLog; PROGRAMS=c.programs; PROFILE=c.profile;_applyDayNames();
   if(!PROGRAMS.length) _starterPrograms();
   localStorage.setItem('tr-bw-v1',JSON.stringify(BW_LOG)); localStorage.setItem('tr-programs-v1',JSON.stringify(PROGRAMS)); localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE));
   metaPush(['bwLog','programs','profile']); _lsSet('tr-sess-orphans-v1',_orphans().filter(x=>!_isSeedSess(x)));
@@ -2378,7 +2437,7 @@ function openPrivacy(){
   const s=(t,x)=>`<div style="font-size:14px;font-weight:700;margin:16px 0 4px">${t}</div><div style="font-size:13px;color:var(--text2);line-height:1.55">${x}</div>`;
   const g=document.getElementById('privacy'); g.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:24px 20px 40px"><button onclick="document.getElementById('privacy').style.display='none'" style="background:none;border:none;color:var(--accent);font-family:inherit;font-size:14px;font-weight:700;padding:6px 0;cursor:pointer">‹ Back</button>
     <div style="font-size:24px;font-weight:800;margin-top:10px">Your data in Rifter</div>
-    ${s('What is saved','Your name and email from Google, the day you joined, your last active day, and what you enter yourself: workouts, programs, notes, equipment, bodyweight and waist.')}
+    ${s('What is saved','Your name and email from Google, the day you joined, your last active day, your level, and what you enter yourself: workouts, programs, notes, equipment, bodyweight and waist.')}
     ${s('Where','On your own device, and in a Google Firebase database, so it works on all your devices.')}
     ${s('Who can see it','Other users can\'t see anything of you. In the app, the owner sees your name, email, join date, last active day and number of workouts, not the workouts themselves. As manager of the database, the owner could technically open the saved data in Firebase.')}
     ${s('What it is used for','Only to make the app work. There are no ads and the app has no trackers.')}
@@ -2470,12 +2529,21 @@ function renderAdmin(){
       <div style="display:flex;justify-content:space-between;gap:10px"><div style="min-width:0"><div style="font-size:15px;font-weight:700">${_esc(x.name||'No name')}${me?' (you)':''}</div><div style="font-size:12px;color:var(--text3);word-break:break-all">${_esc(x.email||'')}</div></div>
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:${col[st]};white-space:nowrap">${st}</div></div>
       <div style="font-size:12px;color:var(--text2);margin-top:8px">Joined ${day(x.joined)} · last active ${day(x.lastActive)} · ${+x.workouts||0} workout${+x.workouts===1?'':'s'}</div>
-      ${b?`<div style="display:flex;gap:8px;margin-top:10px">${b}</div>`:''}</div>`; }).join('');
+      ${st==='member'?(()=>{ const v=_lvOf(x,todayStr()); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px"><div style="font-size:12px;color:var(--text2)">Level <b style="color:${v.l==='basic'?'var(--text)':'var(--accent)'}">${LV[v.l]}</b>${v.until?' until '+_fmtShort(v.until):''}</div>
+        <select aria-label="Change level" onchange="setPlan('${id}',this.value)" style="padding:8px 10px;background:var(--bg4);border:1px solid var(--border);border-radius:9px;color:var(--text);font-family:inherit;font-size:12px"><option value="">Change…</option><option value="basic">Basic</option><option value="trial">Premium, 30 days from today</option><option value="premium">Premium, no end date</option><option value="vip">VIP (free Premium)</option></select></div>`; })():''}
+      ${b?`<div style="display:flex;gap:8px;margin-top:10px">${b}</div>`:''}</div>`; }).join('')
+    +`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px"><div style="font-size:14px;font-weight:700">See the app as…</div><div style="font-size:12px;color:var(--text2);line-height:1.45;margin:3px 0 10px">Your own data, with the screens of that level. Nothing changes for others.</div><div style="display:flex;gap:8px">${btn('Basic',"setViewAs('basic')")}${btn('Premium',"setViewAs('premium')")}</div></div>`;
+}
+// v119: level of a person. New people get Premium for 30 days when you approve them.
+function setPlan(uid,v){
+  const x=(PEOPLE||[]).find(q=>q.uid===uid); if(!x||uid===OWNER||!v) return;
+  const d=v==='trial'?{plan:'premium',planUntil:_addDays(todayStr(),TRIAL_DAYS)}:{plan:v,planUntil:''};
+  db.doc('people/'+uid).update(d).catch(e=>{ alert('Not saved: '+_errTxt(e)); renderAdmin(); });
 }
 function setAccess(uid,st){
   const x=(PEOPLE||[]).find(q=>q.uid===uid); if(!x||uid===OWNER) return;
   if(st==='blocked'&&!confirm(`Block ${x.name||x.email}?\n\nThey can no longer read or save online. You can allow them again later.`)) return;
-  db.doc('people/'+uid).update({status:st}).catch(e=>alert('Not saved: '+_errTxt(e)));
+  db.doc('people/'+uid).update(st==='member'&&x.status==='waiting'&&!x.plan?{status:st,plan:'premium',planUntil:_addDays(todayStr(),TRIAL_DAYS)}:{status:st}).catch(e=>alert('Not saved: '+_errTxt(e)));
 }
 function removePerson(uid){
   const x=(PEOPLE||[]).find(q=>q.uid===uid); if(!x||uid===OWNER) return;
@@ -2565,14 +2633,14 @@ function startListeners() {
         const d3=_metaDirty(); d3[k]=_stamp(); _setMetaDirty(d3);
       }catch(e){ console.error('merge',k,e); }
     });
-    Object.keys(META_MERGE).forEach(k=>{ if(k in md) base[k]=md[k]; });
-    _lsSet('tr-meta-base-v1',base);
+    // v119: only what the server has confirmed counts as the common starting point for a merge
+    if(!(snap.metadata&&snap.metadata.hasPendingWrites)){ Object.keys(META_MERGE).forEach(k=>{ if(k in md) base[k]=md[k]; }); _lsSet('tr-meta-base-v1',base); }
     if(take('custom')&&md.custom){CUSTOM_EX=md.custom;localStorage.setItem('tr-custom-v2',JSON.stringify(CUSTOM_EX));}
     if(take('plan')&&md.plan){PLAN=md.plan;localStorage.setItem('tr-plan-v1',JSON.stringify(PLAN));}
     if(take('exLib')&&md.exLib){EX_LIBRARY=md.exLib;localStorage.setItem('tr-exlib-v1',JSON.stringify(EX_LIBRARY));}
     if(take('cycle')){CUSTOM_CYCLE=md.cycle||null;localStorage.setItem('tr-cycle-v1',JSON.stringify(CUSTOM_CYCLE));}
     if(take('dayOverrides')&&md.dayOverrides){DAY_OVERRIDES=md.dayOverrides;localStorage.setItem('tr-day-ov-v1',JSON.stringify(DAY_OVERRIDES));}
-    if(take('profile')&&md.profile){PROFILE=md.profile;localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE));}
+    if(take('profile')&&md.profile){PROFILE=md.profile;_applyDayNames();localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE));}
     if(take('bwLog')&&md.bwLog){BW_LOG=md.bwLog;localStorage.setItem('tr-bw-v1',JSON.stringify(BW_LOG));try{renderBwChart();}catch(e){}}
     if(take('programs')&&md.programs){PROGRAMS=md.programs;localStorage.setItem('tr-programs-v1',JSON.stringify(PROGRAMS));}
     if(take('programSchedule')&&md.programSchedule){PROGRAM_SCHEDULE=md.programSchedule;localStorage.setItem('tr-prog-sched-v1',JSON.stringify(PROGRAM_SCHEDULE));}
@@ -3367,10 +3435,12 @@ function _weekStreak(){
 function _cycTxt(ds){
   const c=_getActiveCustomProgram(ds), i=getCycleInfo(ds);
   if(i.isVacation) return i.cycleLabel||'';
-  if(c){ if((c.prog.cyclePattern||[]).length===7) return 'Week '+(Math.round((new Date(_mondayOf(ds)+'T12:00:00')-new Date(_mondayOf(c.entry.startDate)+'T12:00:00'))/6048e5)+(c.entry.startCycleNum||1)); return 'Cycle '+i.cycleNum; }
+  if(c){ if((c.prog.cyclePattern||[]).length===7){ const k=Math.round((new Date(_mondayOf(ds)+'T12:00:00')-new Date(_mondayOf(c.entry.startDate)+'T12:00:00'))/6048e5)+1, e=c.entry.endDate?_addDays(c.entry.endDate,-1):''; return 'Week '+((e&&e>=c.entry.startDate?Math.min(k,_blkWeeks(c.entry.startDate,e)):k)+(c.entry.startCycleNum||1)-1); } return 'Cycle '+i.cycleNum; }
   return i.cycleNum?'Cycle '+i.cycleNum:(i.cycleLabel||'');
 }
-function _weekOf(ds){ const b=activeBlock(ds); return b&&b.end&&(b.prog.cyclePattern||[]).length===7&&(b.entry.startCycleNum||1)===1?'of '+(Math.round((new Date(_mondayOf(b.end)+'T12:00:00')-new Date(_mondayOf(b.start)+'T12:00:00'))/6048e5)+1):''; }
+// v119: a block of 8 weeks that starts mid-week touches 9 calendar weeks; it still counts as 8
+function _blkWeeks(a,b){ return Math.max(1,Math.ceil((Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/864e5)+1)/7)); }
+function _weekOf(ds){ const b=activeBlock(ds); return b&&b.end&&(b.prog.cyclePattern||[]).length===7&&(b.entry.startCycleNum||1)===1?'of '+_blkWeeks(b.start,b.end):''; }
 function _dayLbl(ds,dt){ const a=dt&&dt!=='NONE'?(dt==='REST'?'Rest':DAY_DISPLAY[dt]?.abbr||dayAbbr(dt)):''; return [_cycTxt(ds),a].filter(Boolean).join(' · '); }
 // Stored labels stay as they are (old charts use them); this is only what you see
 function _niceLabel(x){
@@ -3850,10 +3920,11 @@ function _kpiBucket(s, prefixProg) {
   // cycle — always keyed per program so cycles of different programs never merge
   const pid = s._prog;
   const c = (pid !== 'normal' ? String(_kpiLabelParts(s).cyc || s.cycle || '?').replace(/^W/i, 'C') : (_kpiLabelParts(s).cyc || s.cycle || '?'));
+  const shown = (PROGRAMS.find(p => p.id === pid)?.cyclePattern || []).length === 7 ? String(c).replace(/^[CW]/i, 'Wk ') : c;
   const pre = prefixProg && pid !== 'normal' ? _kpiProgInfo(pid).short + ' ' : '';
   // a program that was started again gets its own bars
   const run = _getActiveProgramEntry(s.date);
-  return { key: pid + '|' + c + '|' + (run && run.programId === pid ? run.id : ''), label: pre + c };
+  return { key: pid + '|' + c + '|' + (run && run.programId === pid ? run.id : ''), label: pre + shown };
 }
 
 function renderKpiChart() {
@@ -3866,7 +3937,7 @@ function renderKpiChart() {
   if (typeof Chart==='undefined') { const nd=document.getElementById('kpi-no-data'); if(nd){ nd.style.display=''; nd.textContent='Charts need an internet connection the first time. Reopen the app when you are online.'; } return; }
 
   // All training sessions tagged with their program
-  const allSess = all().filter(s => s.dayType !== 'REST').map(s => ({ ...s, _prog: _kpiSessProg(s) }));
+  const allSess = all().filter(s => s.dayType !== 'REST' && (_full() || s.date >= _basicFrom())).map(s => ({ ...s, _prog: _kpiSessProg(s) }));
   const curProg = _kpiCurrentProg();
   const progsWithData = [...new Set(allSess.map(s => s._prog))];
 
@@ -5055,6 +5126,7 @@ function v4TypeClassFull(dt){
 }
 function dayAbbr(dt){
   if(!dt||dt==='REST')return '';
+  if(_dnOwn(dt)) return DAY_DISPLAY[dt]?.abbr||_dnShort(_dnOwn(dt));
   if(dt==='WORKOUT A')return 'STR';
   if(dt==='WORKOUT B')return 'SHP';
   if(dt==='WORKOUT C')return 'Wkt C';
@@ -5142,7 +5214,7 @@ function _renderAddDaySheet(){
     const col=colors[tcf]||'var(--text3)';
     const isSelected=dt===selType;
     return `<button class="day-type-pill${isSelected?' sel':''}" onclick="_selectAddDayType('${_jsq(dt)}')" style="${isSelected?`color:${col};border-color:${col};background:${col}18`:''}">
-      ${dayAbbr(dt)}
+      ${_esc(dayAbbr(dt))}
     </button>`;
   }).join('');
 
@@ -5157,7 +5229,7 @@ function _renderAddDaySheet(){
         ${planEx.slice(0,6).map(e=>`<div style="font-size:13px;color:var(--text2);padding:2px 0">· ${_esc(e.replace(/\s*\([^)]+\)/,''))}</div>`).join('')}
         ${planEx.length>6?`<div style="font-size:11px;color:var(--text3);margin-top:2px">+${planEx.length-6} more</div>`:''}
       </div>
-      <button onclick="closeAddDaySheet();startWorkout('${ds}','${_jsq(selType)}')" style="width:100%;padding:14px;background:var(--text);color:var(--bg);font-family:var(--fb);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:none;border-radius:12px;cursor:pointer;margin-bottom:12px">▸ Start ${dayAbbr(selType)}</button>
+      <button onclick="closeAddDaySheet();startWorkout('${ds}','${_jsq(selType)}')" style="width:100%;padding:14px;background:var(--text);color:var(--bg);font-family:var(--fb);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:none;border-radius:12px;cursor:pointer;margin-bottom:12px">▸ Start ${_esc(dayAbbr(selType))}</button>
     `:''}
     ${ds<_today?'':`<button onclick="closeAddDaySheet();setDayOverride('${ds}','REST')" style="width:100%;padding:13px;background:var(--bg3);color:var(--text2);font-family:var(--fb);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--border);border-radius:12px;cursor:pointer;margin-bottom:12px">😴 Mark as Rest Day</button>`}
     <div style="font-size:10px;font-weight:700;color:var(--text3);letter-spacing:.08em;text-transform:uppercase;font-family:var(--fb);margin-bottom:8px">Custom workout</div>
@@ -5223,7 +5295,7 @@ function renderMonthTab(){
     const abbr=dayAbbr(dt);
     cells+=`<div class="${clsList.join(' ')}"${onclick}>
       <div class="log-month-day-num">${day}</div>
-      ${abbr&&!isRest&&(sess||ds>=today)?`<div class="log-month-day-type">${abbr}</div>`:''}
+      ${abbr&&!isRest&&(sess||ds>=today)?`<div class="log-month-day-type">${_esc(abbr)}</div>`:''}
       ${sess?`<div class="log-month-day-check">${hasPR?'★':'✓'}${sessN>1?'<span style="font-size:8px;margin-left:1px">×'+sessN+'</span>':''}</div>`:''}
     </div>`;
   }
@@ -5233,7 +5305,7 @@ function renderMonthTab(){
       <div class="log-month-title">${monthName}</div>
       <button class="log-month-btn" onclick="logMonthDate=new Date(logMonthDate.getFullYear(),logMonthDate.getMonth()+1,1);renderMonthTab()"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg></button>
     </div>
-    <div class="log-legend">${legend.map(l=>`<span class="log-legend-item"><span class="log-legend-dot" style="background:${l.color}"></span>${l.label}</span>`).join('')}</div>
+    <div class="log-legend">${legend.map(l=>`<span class="log-legend-item"><span class="log-legend-dot" style="background:${l.color}"></span>${_esc(l.label)}</span>`).join('')}</div>
     <div class="log-legend" style="margin-top:-4px"><span class="log-legend-item"><span class="lgk lgk-done">✓</span>Done</span><span class="log-legend-item"><span class="lgk lgk-plan"></span>Planned</span></div>
     <div class="log-month-grid">${dows.map(d=>`<div class="log-month-dow">${d}</div>`).join('')}${cells}</div>`;
 }
@@ -5265,7 +5337,7 @@ function openDayOverrideSheet(ds) {
     const current=getDayType(ds);
     const isCur=current===dayType;
     html+=`<div class="sitem" onclick="setDayOverride('${ds}','${_jsq(dayType)}')">
-      <div><div class="sitem-name" style="${isCur?'color:var(--green);font-weight:700':''}">${label||DAY_FULL_NAMES[dayType]||dayType}</div></div>
+      <div><div class="sitem-name" style="${isCur?'color:var(--green);font-weight:700':''}">${_esc(label||DAY_FULL_NAMES[dayType]||dayType)}</div></div>
       ${isCur?'<div class="schk"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>':'<div style="width:8px;height:8px;border-radius:50%;background:'+col+';flex-shrink:0;margin-right:4px"></div>'}
     </div>`;
   });
@@ -5360,6 +5432,7 @@ function renderProgram() {
           </div>
         </div>
         <div class="prog-day-btns">
+          ${isCustomProg&&!isRest?`<button class="pdbn" aria-label="Rename day" onclick="event.stopPropagation();renameDay('${dtSafe}')">✏</button>`:''}
           ${!isCustomProg&&!isRest?`
           <button class="pdbn" onclick="event.stopPropagation();renameProgDay('${dtSafe}')">✏</button>
 `:''}
@@ -5569,6 +5642,19 @@ function reopenProgDay(dayType) {
   if(arr)arr.textContent='∨';
 }
 
+function renameDay(dt){
+  if(!dt||dt==='REST') return;
+  const std=_DN0.full[dt]||dt, cur=_dnOwn(dt)||std;
+  const v=prompt(`Name for this day (max. 24 characters).\nLeave it empty to go back to "${std}".\n\nYour workouts and records stay linked. The name is used in all your programs with this day.`,cur);
+  if(v===null) return;
+  const n=_dnClean(v), oth=(_getEditCycle()||[]).map(c=>c.dayType).filter(x=>x&&x!=='REST'&&x!==dt);
+  if(n&&oth.some(x=>(DAY_FULL_NAMES[x]||x).toLowerCase()===n.toLowerCase())){ alert(`Another day in this program is already called "${n}".`); return; }
+  const m={...(PROFILE.dayNames||{})}; if(!n||n===std) delete m[dt]; else m[dt]=n;
+  if(Object.keys(m).length) PROFILE.dayNames=m; else delete PROFILE.dayNames;
+  _applyDayNames(); saveProfileData();
+  const k=dt.replace(/[\s()]/g,'_'), open=document.getElementById('prog-body-'+k)?.classList.contains('open');
+  renderProgram(); if(open){ document.getElementById('prog-body-'+k)?.classList.add('open'); const a=document.getElementById('prog-arrow-'+k); if(a) a.textContent='∨'; }
+}
 function renameProgDay(dayType) {
   CUSTOM_CYCLE=activeCycle();
   const entry=CUSTOM_CYCLE.find(c=>c.dayType===dayType);
@@ -5911,6 +5997,7 @@ function setVerdict(c,ex,st){
 }
 // Today banner: lifts in the active program that have not improved in their last sessions
 function stalledLifts(dateStr){
+  if(!_full()) return [];
   const b=activeBlock(dateStr); if(!b) return [];
   if(_inDeload(b.prog,dateStr)) return [];
   const out=[], seen=new Set();
@@ -6160,13 +6247,14 @@ function bmProgramInner(){
     ${bmDetail(r,sel,isAll)}
     ${isAll&&(low.length||hi.length)?`<div class="bm-tip">${low.length?`Light: ${low.map(k=>BM_M[k]).join(', ')}.`:''}${hi.length?` High: ${hi.map(k=>BM_M[k]).join(', ')}.`:''}</div>`:''}`;
 }
-function bmRefreshProgram(){ const el=document.getElementById('program-bodymap'); if(el) el.innerHTML=bmProgramInner(); }
+function bmRefreshProgram(){ const el=document.getElementById('program-bodymap'); if(!el) return; el.style.display=_full()?'':'none'; el.innerHTML=_full()?bmProgramInner():''; }
 function bmToggleProg(){ _bmProgOpen=!_bmProgOpen; try{localStorage.setItem('tr-bm-prog-open',_bmProgOpen?'1':'0');}catch(e){} bmRefreshProgram(); }
 function bmProgDay(d){ _bmProgDay=d; _bmProgSel=null; bmRefreshProgram(); }
 function bmProgPick(k){ _bmProgSel=k; bmRefreshProgram(); }
 
 // Lift detail → which muscles this exercise works
 function bmLiftHtml(name){
+  if(!_full()) return '';
   const m=bmMuscles(name); if(!m.p.length) return '';
   const fill=k=>m.p.includes(k)?['#d4ff3a',1]:m.s.includes(k)?['#d4ff3a',.35]:['#2a2a2a',1];
   return `<div class="pg-card"><div class="bm-mini">${bmSvg('front',fill)}${bmSvg('back',fill)}
@@ -6177,6 +6265,7 @@ function bmLiftHtml(name){
 }
 // Today → what today's session hits
 function bmTodayHtml(exList, dayType, dateStr){
+  if(!_full()) return '';
   const cp=_getActiveCustomProgram(dateStr);
   const r=bmFromList(exList.map(nm=>[nm,cp?.prog?.planMeta?.[dayType]?.[nm]?.sets||3]));
   const top=BM_KEYS.filter(k=>r.sets[k]>0).sort((a,b)=>r.sets[b]-r.sets[a]);
@@ -6308,6 +6397,7 @@ function bmEditValue(which){ const st=_bmEdit[which]; return st.p.length?{p:[...
 
 // After a workout: what you trained
 function bmSessionHtml(exercises){
+  if(!_full()) return '';
   const r=bmFromList((exercises||[]).map(ex=>[ex.name,_workSets(ex.sets).length]));
   const top=BM_KEYS.filter(k=>r.sets[k]>0).sort((a,b)=>r.sets[b]-r.sets[a]);
   if(!top.length) return '';
@@ -6326,6 +6416,7 @@ function bmHeatFill(r){
 }
 const _bmRowCache={};
 function bmRowMini(s){
+  if(!_full()) return '';
   const key=s.id+'|'+(s.exercises||[]).map(e=>e.name+':'+(e.sets||[]).length).join(',');
   if(_bmRowCache[s.id]&&_bmRowCache[s.id].k===key) return _bmRowCache[s.id].h;
   const r=bmSessR(s); let h='';
@@ -6335,6 +6426,7 @@ function bmRowMini(s){
 // Workout detail: full map, tap a muscle to see which exercises hit it
 let _bmDetSess=null, _bmDetSel=null;
 function bmDetCardInner(){
+  if(!_full()) return '';
   const s=_bmDetSess; if(!s) return '';
   const r=bmSessR(s), top=BM_KEYS.filter(k=>r.sets[k]>0.01).sort((a,b)=>r.sets[b]-r.sets[a]);
   if(!top.length) return '';
@@ -6347,6 +6439,7 @@ function bmDetPick(k){ _bmDetSel=_bmDetSel===k?null:k; const el=document.getElem
 // Log: weekly muscle map per week card
 const _bmWkOpen=new Set(); const _bmWkSel={};
 function bmWeekHtml(wk, weekSess, isCurrent){
+  if(!_full()) return '';
   const list=[]; weekSess.forEach(s=>(s.exercises||[]).forEach(ex=>{ const n=_workSets(ex.sets).length; if(n) list.push([ex.name,n]); }));
   const r=bmFromList(list);
   const hit=BM_KEYS.filter(k=>r.sets[k]>0.01).sort((a,b)=>r.sets[b]-r.sets[a]);
@@ -6411,7 +6504,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v117';
+const APP_VERSION='v119';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -6530,6 +6623,7 @@ function dismissAlert(key,sig){
 function _xBtn(key,sig){ return `<button class="pg-x" aria-label="Dismiss" onclick="event.stopPropagation();dismissAlert('${_jsq(key)}','${_jsq(sig)}')">×</button>`; }
 // Fatigue warning: once dismissed it stays hidden until fatigue drops and rises again
 function fatigueAlert(){
+  if(!_full()) return null;
   // v107: no deload advice while a test or deload week is already running
   if(phaseOn(todayStr())) return null;
   const msg=getDeloadBanner();
@@ -6679,7 +6773,7 @@ function renderBlockTab(){
     html+=`<div class="pg-card">
       <div class="eyebrow" style="color:${_kpiColor(prog.color)}">${_esc(prog.name)}</div>
       <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px">
-        <div class="pg-big">${ended?'Block finished':curIdx>=0?`Week ${curIdx+1} of ${totalW}`:`Week ${totalW}`}<span style="font-size:16px;color:var(--text3);margin-left:8px">W${isoWeek(today)}</span></div>
+        <div class="pg-big">${ended?'Block finished':curIdx>=0?(b.end?`Week ${Math.min(curIdx+1,_blkWeeks(b.start,b.end))} of ${_blkWeeks(b.start,b.end)}`:`Week ${curIdx+1}`):`Week ${totalW}`}<span style="font-size:16px;color:var(--text3);margin-left:8px">W${isoWeek(today)}</span></div>
         <div class="tnum" style="font-size:11px;color:var(--text3)">${b.end?'ends '+_fmtShort(b.end):'no end date'}</div>
       </div>
       <div class="pg-tl">${tl}</div>
@@ -6729,7 +6823,7 @@ function renderBlockTab(){
   }
 
   // Muscle balance body map (sets per week, last 4 weeks or planned)
-  html+=`<div class="pg-card" id="bm-progress">${bmProgressInner()}</div>`;
+  html+=_full()?`<div class="pg-card" id="bm-progress">${bmProgressInner()}</div>`:_lockRow('See which muscles you train too little, which lifts are stuck, and charts of your whole history');
 
   // Recent PRs (same rule as Profile and the Log)
   const from=b?b.start:_addDays(today,-29);
@@ -6741,7 +6835,7 @@ function renderBlockTab(){
       <div class="pg-v" style="color:var(--amber)">${p.kind==='load'?'~'+Math.round(p.score)+' kg':'★'}</div></div>`).join('')}</div>`
       :`<div style="font-size:12px;color:var(--text3);margin-top:8px">No PRs in this ${b?'block':'period'} yet. More reps at the same weight counts too.</div>`}
   </div>`;
-  { const pb=_pastBlocks(); if(pb.length) html+=`<div class="pg-card"><div class="eyebrow">Past blocks</div><div class="pg-rows">${pb.map(({e,p,n})=>`<div class="pg-row" onclick="openBlockReport('${_jsq(e.id)}')"><div style="min-width:0"><div class="pg-n">${_esc(p.name)}</div><div class="pg-s">${_fmtShort(e.startDate)} – ${_fmtShort(_addDays(e.endDate,-1))} · ${n} workout${n!==1?'s':''}</div></div><div class="pg-v" style="color:var(--text3)">Report ›</div></div>`).join('')}</div></div>`; }
+  { const pb=_pastBlocks(); if(pb.length) html+=`<div class="pg-card"><div class="eyebrow">Past blocks</div><div class="pg-rows">${pb.map(({e,p,n})=>`<div class="pg-row" onclick="${_full()||e.endDate>=_basicFrom()?`openBlockReport('${_jsq(e.id)}')`:"openLevels('With Basic you see block reports of the last 3 months.')"}"><div style="min-width:0"><div class="pg-n">${_esc(p.name)}</div><div class="pg-s">${_fmtShort(e.startDate)} – ${_fmtShort(_addDays(e.endDate,-1))} · ${n} workout${n!==1?'s':''}</div></div><div class="pg-v" style="color:var(--text3)">Report ›</div></div>`).join('')}</div></div>`; }
   el.innerHTML=html;
 }
 
@@ -6800,7 +6894,7 @@ function renderProgressFor(name){
   currentProgressEx=name;
   try{ if(progressChart){ progressChart.destroy(); progressChart=null; } }catch(e){}
   const content=document.getElementById('progress-content'); if(!content) return;
-  const h=exSessions(name), kind=exKind(name);
+  const h=exSessions(name), kind=exKind(name), hc=_full()?h:h.filter(e=>e.date>=_basicFrom());
   const head=`<button class="pg-back" onclick="closeLift()">‹ All lifts</button>
     <div style="margin:6px 0 12px"><div class="pg-big">${_esc(_shortName(name))}</div><div class="eyebrow" style="margin-top:4px">${_esc(_tool(name))} · ${bmMuscles(name).p.length?BM_M[bmMuscles(name).p[0]]:muscleOf(name)}</div></div>`+bmLiftHtml(name);
   if(!h.length){ content.innerHTML=head+`<div class="pg-card" style="text-align:center;color:var(--text3);font-size:13px">No sets logged yet.</div>`; return; }
@@ -6819,16 +6913,16 @@ function renderProgressFor(name){
       <div class="pg-tile"><div class="v" style="font-size:15px;color:var(--amber)">${kind==='load'?'~'+Math.round(best.score)+' kg':pureBW?Math.max(...h.map(e=>metricOf(e)))+' reps':kind==='bw'?'~'+Math.round(best.score)+' kg':best.best.r+'s'}</div><div class="eyebrow">${kind==='time'?'Longest':pureBW?'Most reps':kind==='bw'?'Est. 1RM incl. BW':'Est. 1RM'}</div></div>
       <div class="pg-tile"><div class="v" style="font-size:15px;color:${chg>0?'var(--green)':chg<0?'var(--red)':'var(--text)'}">${chg===null?'—':chg===0?'same':(chg>0?'+':'')+chg+unit}</div><div class="eyebrow">vs last</div></div>
     </div>
-    <div class="pg-card"><div class="eyebrow" style="margin-bottom:8px">${kind==='time'?'Duration':pureBW?'Best reps':'Estimated 1RM'} per session</div><div style="position:relative;height:170px"><canvas id="pcvs"></canvas></div></div>
+    <div class="pg-card"><div class="eyebrow" style="margin-bottom:8px">${kind==='time'?'Duration':pureBW?'Best reps':'Estimated 1RM'} per session</div><div style="position:relative;height:170px"><canvas id="pcvs"></canvas></div></div>${hc.length<h.length?_lockRow('This chart shows the last 3 months'):''}
     <div class="pg-card"><div class="eyebrow">All sessions</div><div class="pg-rows">${[...h].reverse().map(e=>`<div class="pg-row">
       <div><div class="pg-n" style="font-size:13px">${_fmtShort(e.date)} <span class="pg-tool">${_esc(DAY_DISPLAY[e.dayType]?.abbr||dayAbbr(e.dayType)||'')}</span></div><div class="pg-s">${_esc(e.txt)}</div></div>
       <div class="pg-v" style="color:${e.isPR?'var(--amber)':'var(--text2)'}">${e.isPR?'★ ':''}${kind==='load'?'~'+Math.round(e.score):''}</div></div>`).join('')}</div></div>`;
   if(progressChart){progressChart.destroy();progressChart=null;}
   const cvs=document.getElementById('pcvs'); if(!cvs||typeof Chart==='undefined') return;
-  const vals=h.map(metricOf);
+  const vals=hc.map(metricOf);
   progressChart=new Chart(cvs,{type:'line',
-    data:{labels:h.map(e=>_fmtShort(e.date)),datasets:[{data:vals,borderColor:'#d4ff3a',backgroundColor:'#d4ff3a14',borderWidth:2,pointRadius:h.map(e=>e.isPR?5:3),pointBackgroundColor:h.map(e=>e.isPR?'#fbbf24':'#d4ff3a'),pointBorderWidth:0,fill:true,tension:0.3}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.parsed.y+unit+' · '+h[c.dataIndex].txt}}},scales:{y:{ticks:{color:'#666',font:{size:10}},grid:{color:'#222'},border:{display:false}},x:{ticks:{color:'#666',font:{size:9},maxRotation:0,autoSkip:true,maxTicksLimit:6},grid:{display:false},border:{display:false}}}}});
+    data:{labels:hc.map(e=>_fmtShort(e.date)),datasets:[{data:vals,borderColor:'#d4ff3a',backgroundColor:'#d4ff3a14',borderWidth:2,pointRadius:hc.map(e=>e.isPR?5:3),pointBackgroundColor:hc.map(e=>e.isPR?'#fbbf24':'#d4ff3a'),pointBorderWidth:0,fill:true,tension:0.3}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.parsed.y+unit+' · '+hc[c.dataIndex].txt}}},scales:{y:{ticks:{color:'#666',font:{size:10}},grid:{color:'#222'},border:{display:false}},x:{ticks:{color:'#666',font:{size:9},maxRotation:0,autoSkip:true,maxTicksLimit:6},grid:{display:false},border:{display:false}}}}});
 }
 
 function renderBodyTab(){ renderBwChart(); renderWaist(); }
@@ -6891,7 +6985,7 @@ async function saveBwLog() {
 }
 
 function renderBwChart() {
-  const L=_bwList();
+  let L=_bwList(); if(!_full()){ const r=L.filter(e=>e.date>=_basicFrom()); L=r.length?r:L.slice(-1); }
   const empty=document.getElementById('bw-empty');
   const cvs=document.getElementById('bw-cvs');
   const latEl=document.getElementById('bw-latest');
@@ -7080,6 +7174,7 @@ function renderProfile() {
 
   // Settings — short values
   { const ra=document.getElementById('profile-rest-short'); if(ra) ra.textContent=_raOn()?'On':'Off'; }
+  { const v=_lvl(), o=!_isAdmin()&&OWNER&&_lvD?_lvOf(_lvD,todayStr()):null, e=document.getElementById('profile-level-short'); if(e) e.textContent=LV[v]+(o&&o.until?' until '+_fmtShort(o.until):''); }
   { const pl=document.getElementById('profile-place-short'); if(pl) pl.textContent=_atHome()?'Home · '+(_homeGear().length+_myGear().length)+' items':'Gym'; }
   { const ab=document.getElementById('admin-block'); if(ab){ ab.style.display=_isAdmin()?'':'none'; const wn=(PEOPLE||[]).filter(x=>x.status==='waiting').length, ae=document.getElementById('profile-admin-short'); ae.textContent=!PEOPLE?'—':wn?wn+' waiting':PEOPLE.length+' in total'; ae.style.color=wn?'var(--amber)':''; } }
   { const lb=_lsGet('tr-last-backup',null), be=document.getElementById('profile-backup-short'); if(be) be.textContent=lb?'last '+_fmtShort(lb):'never'; }
@@ -7153,7 +7248,7 @@ function closeSyncModal(){document.getElementById('sync-modal').classList.remove
 const _SWITCH_WIPE=['tr-sess-v4','tr-sess-del-v1','tr-sess-dirty-v1','tr-meta-dirty-v1','tr-meta-v2','tr-meta-base-v1','tr-sess-seen-v1','tr-sess-orphans-v1',
   'tr-custom-v2','tr-plan-v1','tr-exlib-v1','tr-exnames-v1','tr-cycle-v1','tr-day-ov-v1','tr-profile-v1','tr-bw-v1','tr-programs-v1',
   'tr-prog-sched-v1','tr-vacation-v1','tr-pr-prefs-v1','tr-h-ovr-v1','tr-seed-tomb-v1','tr-cycle-sum-v1','tr-merge-backup-v1',
-  'tr-seed-bwlib-v1','tr-ab-seed-v1','tr-kpi-view-v1','tr-switch-backup-v1','tr-last-backup'];
+  'tr-seed-bwlib-v1','tr-ab-seed-v1','tr-kpi-view-v1','tr-switch-backup-v1','tr-last-backup','tr-level'];
 
 // ── RECOVER WORKOUTS (v92) ──────────────────────────────────────────────────
 // Workouts that were on this phone but never reached the server are kept aside
@@ -7231,7 +7326,7 @@ function onRestoreFile(input){
     if(Array.isArray(m.exLib)){EX_LIBRARY=m.exLib;localStorage.setItem('tr-exlib-v1',JSON.stringify(EX_LIBRARY));}
     if('cycle' in m){CUSTOM_CYCLE=m.cycle||null;localStorage.setItem('tr-cycle-v1',JSON.stringify(CUSTOM_CYCLE));}
     if(m.dayOverrides){DAY_OVERRIDES=m.dayOverrides;localStorage.setItem('tr-day-ov-v1',JSON.stringify(DAY_OVERRIDES));}
-    if(m.profile){PROFILE=m.profile;localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE));}
+    if(m.profile){PROFILE=m.profile;_applyDayNames();localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE));}
     if(Array.isArray(m.bwLog)){ const byD={}; m.bwLog.forEach(e=>{ if(e&&e.date) byD[e.date]=e; }); BW_LOG.forEach(e=>{ if(e&&e.date) byD[e.date]=e; });
       BW_LOG=Object.values(byD).sort((a,b)=>a.date.localeCompare(b.date)); localStorage.setItem('tr-bw-v1',JSON.stringify(BW_LOG)); }
     if(m.exNames){ EX_NAMES=_exNamesClean(m.exNames); localStorage.setItem('tr-exnames-v1',JSON.stringify(EX_NAMES)); _exVer++; }
@@ -7533,6 +7628,7 @@ const PROG_DAY_OPTIONS=[
 const PROG_COLORS=['#d4ff3a','#22c55e','#3b82f6','#f97316','#a855f7','#f59e0b','#ef4444','#06b6d4'];
 
 function openNewProgSheet(){
+  if(!_full()&&PROGRAMS.some(p=>!p.deleted&&p.id!=='prog_start_fb')){ openLevels('With Basic you can have one program of your own, next to the starter program. You can change that one as often as you like.'); return; }
   _editingProgId=null;
   _newProgDays=[{type:'FULL BODY'},{type:'REST'},{type:'FULL BODY'}];
   _newProgColor=PROG_COLORS[0];
@@ -7566,7 +7662,7 @@ function _progDayOpts(){
   const prog=_editingProgId?PROGRAMS.find(p=>p.id===_editingProgId):null;
   (_newProgDays||[]).forEach(d=>add(d.type));
   if(prog){ (prog.cyclePattern||[]).forEach(add); Object.keys(prog.plan||{}).forEach(add); }
-  return extra.concat(base);
+  return extra.concat(base).map(o=>_dnOwn(o.value)?{...o,label:_dnOwn(o.value)}:o);
 }
 function _renderNewProgSheet(nameVal,emojiVal,isEdit){
   const _opts=_progDayOpts();
@@ -7624,6 +7720,7 @@ function _progDatesHtml(){
   { const n=_newProgDays.filter(d=>d.type!=='REST').length, auto=n?Math.max(1,Math.round(7*n/_newProgDays.length)):0;
     if(n) h+=lbl('Goal · workouts per week')+`<select id="np-goal" onchange="_newProgGoal=+this.value" style="${inp};margin-bottom:6px"><option value="0">As planned (${auto})</option>${[1,2,3,4,5,6,7].map(v=>`<option value="${v}"${v===_newProgGoal?' selected':''}>${v}</option>`).join('')}</select>
       <div style="font-size:11px;color:var(--text3);margin-bottom:16px;line-height:1.4">A week counts as on goal when you reach this number, on whichever days.</div>`; }
+  if(!_full()&&!_newProgPhases.length) return h+_lockRow('Plan deload and test weeks');
   h+=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">${lbl('Deload / test weeks ('+_newProgPhases.length+')').replace('margin-bottom:6px','margin-bottom:0')}
     <button onclick="_npAddPhase()" style="font-size:10px;font-weight:700;color:var(--accent);background:none;border:none;cursor:pointer;font-family:var(--fb);letter-spacing:.06em">+ Add</button></div>`;
   h+=`<div style="margin-bottom:16px">${_newProgPhases.length?_newProgPhases.map((ph,i)=>`
