@@ -1249,6 +1249,10 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
 <div id="privacy" style="display:none;position:fixed;inset:0;z-index:5100;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div id="welcome" style="display:none;position:fixed;inset:0;z-index:4900;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
 <div id="gate" style="display:none;position:fixed;inset:0;z-index:5000;background:#0a0a0a;color:var(--text);overflow-y:auto"></div>
+<div class="add-day-sheet" id="report-sheet">
+  <div class="add-day-bg" onclick="closeReport()"></div>
+  <div class="add-day-box"><div class="add-day-handle"></div><div id="report-inner"></div></div>
+</div>
 <div class="add-day-sheet" id="admin-sheet">
   <div class="add-day-bg" onclick="closeAdmin()"></div>
   <div class="add-day-box"><div class="add-day-handle"></div><div id="admin-inner"></div></div>
@@ -1453,10 +1457,20 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
     <div class="v4set-list"><div class="v4set-row" onclick="openAdmin()">
       <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2 20v-1a7 7 0 0 1 14 0v1M17 5a3.500 3.500 0 0 1 0 6.500M19 14.500a6 6 0 0 1 3 5.500"/></svg>
       <div class="lbl">People</div><div class="val" id="profile-admin-short">—</div><div class="arrow">›</div>
+    </div>
+    <div class="v4set-row" onclick="openReports()">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>
+      <div class="lbl">Reports</div><div class="val" id="profile-reports-short">—</div><div class="arrow">›</div>
     </div></div>
   </div>
   <div class="eyebrow" style="margin:16px 16px 8px;padding-left:4px">Data</div>
   <div class="v4set-list">
+    <div class="v4set-row" onclick="openReport()">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM12 8v3M12 13.500v.100"/></svg>
+      <div class="lbl">Report a problem or idea</div>
+      <div class="val" id="profile-report-short"></div>
+      <div class="arrow">›</div>
+    </div>
     <div class="v4set-row" onclick="openSyncModal()">
       <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7M21 12a9 9 0 0 1-15 6.7M21 4v5h-5M3 20v-5h5"/></svg>
       <div class="lbl">Account &amp; sync</div>
@@ -1545,7 +1559,7 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
   <button class="nb" id="nav-progress" onclick="switchView('progress')">
     <svg viewBox="0 0 24 24"><path d="M3 20h18M6 16l4-5 3 3 5-7"/></svg>Progress
   </button>
-  <button class="nb" id="nav-profile" onclick="switchView('profile')">
+  <button class="nb" id="nav-profile" style="position:relative" onclick="switchView('profile')"><span id="nav-dot" style="display:none;position:absolute;top:8px;left:calc(50% + 9px);width:9px;height:9px;border-radius:50%;background:var(--amber)"></span>
     <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/></svg>Profile
   </button>
 </nav>
@@ -2243,6 +2257,7 @@ function _onAuth(u){
   if(_accessStop){ _accessStop(); _accessStop=null; }
   if(!u){
     if(_peopleStop){ _peopleStop(); _peopleStop=null; }
+    if(_repStop){ _repStop(); _repStop=null; }
     if(OWNER){ _stopSync(); setSyncUI('err','Sign in again'); hideGate(); refreshActiveView(); }
     else if(trainerId()){ hideGate(); startListeners(); }
     else showGate('signin');
@@ -2273,6 +2288,7 @@ function _enter(u){
   if(OWNER===u.uid){
     hideGate();
     if(!_listening){ _listening=true; startListeners(); }
+    try{ _rpListen(); }catch(e){ console.error('reports',e); }
     if(_isAdmin()&&!_peopleStop) _peopleStop=db.collection('people').onSnapshot(q=>{ PEOPLE=q.docs.map(d=>({uid:d.id,...d.data()})); renderAdmin(); if(document.getElementById('view-profile').classList.contains('active')) renderProfile(); },()=>{ _peopleStop=null; });
     refreshActiveView();
     return;
@@ -2427,22 +2443,117 @@ async function deleteAccount(){
     if(_accessStop){ _accessStop(); _accessStop=null; }
     _stopSync(); await _deleteSessions(uid);
     await db.doc('users/'+uid+'/meta/settings').delete();
-    let note=''; try{ await db.doc('people/'+uid).delete(); }catch(e){ note='Your name and email are still in the list of users. Ask the owner to remove them.'; }
+    let note=''; if(_repStop){ _repStop(); _repStop=null; }
+    try{ const q=await db.collection('reports').where('uid','==',uid).get({source:'server'}); for(const d of q.docs) await db.doc('reports/'+d.id).delete(); }catch(e){ if(!(e&&e.code==='permission-denied')) throw e; } // no rules for reports yet: then there are none
+    try{ await db.doc('people/'+uid).delete(); }catch(e){ note='Your name and email are still in the list of users. Ask the owner to remove them.'; }
     US=[]; _wipeLocal(); ['tr-owner','tr-access','tr-active-wk-v1','tr-trainer-old'].forEach(k=>localStorage.removeItem(k)); OWNER='';
     await u.delete().catch(()=>firebase.auth().signOut());
     showGate('deleted',note);
   }catch(e){ showGate('error',_errTxt(e)); }
 }
+// ── REPORTS (v120): people tell the owner about a problem or an idea ────────
+// Stored in reports/<uid>_<0-19>: the server accepts at most 20 per person. Sender and owner can read them, only the owner can answer.
+const RP_MAX=20, RP_LEN=1000, RP_T={problem:['⚠️','Problem','What happened, and what did you expect?'],idea:['💡','Idea','What would make the app better for you?'],question:['❓','Question','What do you want to know?']};
+let REPORTS=null, _repStop=null, _rpType='problem', _rpBusy=false, _rpScreen='today', _rpFilter='new';
+const _rpSort=l=>l.sort((a,b)=>String(b.created||'').localeCompare(String(a.created||'')));
+const _rpDay=c=>{ const d=new Date(c||''); return isNaN(d)?'—':_fmtShort(_ymd(d)); };
+function _rpQuery(){ return _isAdmin()?db.collection('reports'):db.collection('reports').where('uid','==',OWNER); }
+function _rpListen(){
+  if(_repStop||!OWNER||!_maySync()) return;
+  _repStop=_rpQuery().onSnapshot(q=>{ REPORTS=_rpSort(q.docs.map(d=>({...d.data(),id:d.id}))); _rpBadge(); _rpRefresh(); },()=>{ _repStop=null; });
+}
+const _rpMine=()=>(REPORTS||[]).filter(r=>r.uid===OWNER);
+const _rpSeen=()=>_lsGet('tr-rep-seen-v1',{});
+const _rpUnread=()=>_isAdmin()?[]:_rpMine().filter(r=>r.reply&&_rpSeen()[r.id]!==r.reply);
+function _rpBadge(){
+  const n=_isAdmin()?(REPORTS||[]).filter(r=>r.status!=='done'&&r.uid!==OWNER).length:_rpUnread().length, d=document.getElementById('nav-dot'); if(d) d.style.display=n?'':'none';
+  const a=document.getElementById('profile-reports-short'); if(a){ const k=(REPORTS||[]).filter(r=>r.status!=='done').length; a.textContent=!REPORTS?'—':k?k+' open':'None open'; a.style.color=k?'var(--amber)':''; }
+  const u=document.getElementById('profile-report-short'); if(u){ const k=_rpUnread().length; u.textContent=k?k+(k>1?' answers':' answer'):''; u.style.color=k?'var(--amber)':''; }
+}
+function _rpRefresh(){ if(document.getElementById('report-sheet').classList.contains('open')&&_rpView==='list') renderReports(); else if(_rpView==='form') _rpRenderMine(); }
+let _rpView='';
+function closeReport(){ _rpDraft(); _rpView=''; document.getElementById('report-sheet').classList.remove('open'); }
+function _rpDraft(){ const t=document.getElementById('rp-text'); if(t) try{ t.value.trim()?localStorage.setItem('tr-rep-draft-v1',t.value):localStorage.removeItem('tr-rep-draft-v1'); }catch(e){} }
+function _rpDevice(){
+  const u=navigator.userAgent||'', os=/iPhone|iPad/.test(u)?'iPhone/iPad':/Android/.test(u)?'Android':/Windows/.test(u)?'Windows':/Mac/.test(u)?'Mac':'Other', br=/SamsungBrowser/.test(u)?'Samsung Internet':/Edg/.test(u)?'Edge':/Firefox|FxiOS/.test(u)?'Firefox':/Chrome|CriOS/.test(u)?'Chrome':/Safari/.test(u)?'Safari':'browser';
+  let app=false; try{ app=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true; }catch(e){}
+  return `${os} · ${br}${app?' · home screen':''} · ${innerWidth}×${innerHeight}`;
+}
+function openReport(){
+  if(!OWNER){ alert('Sign in first.'); return; }
+  _rpListen(); _rpView='form';
+  document.getElementById('report-sheet').classList.add('open'); _rpForm();
+}
+function _rpForm(){
+  const keep=document.getElementById('rp-text')?.value??(()=>{ try{ return localStorage.getItem('tr-rep-draft-v1')||''; }catch(e){ return ''; } })();
+  const T=RP_T[_rpType];
+  document.getElementById('report-inner').innerHTML=`<div style="font-size:20px;font-weight:700;margin-bottom:4px">Report something</div>
+    <div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">It goes straight to the owner of the app.</div>
+    <div style="display:flex;gap:8px;margin-bottom:12px">${Object.entries(RP_T).map(([k,v])=>`<button onclick="_rpDraft();_rpType='${k}';_rpForm()" style="flex:1;padding:11px 4px;border-radius:11px;border:1.5px solid ${_rpType===k?'var(--accent)':'var(--border)'};background:${_rpType===k?'rgba(212,255,58,.08)':'var(--bg3)'};color:var(--text);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${v[0]} ${v[1]}</button>`).join('')}</div>
+    <textarea id="rp-text" maxlength="${RP_LEN}" rows="5" placeholder="${T[2]}" oninput="document.getElementById('rp-n').textContent=this.value.length+' / ${RP_LEN}'" style="width:100%;padding:12px;background:var(--bg3);border:1px solid var(--border);border-radius:11px;color:var(--text);font-family:inherit;font-size:15px;line-height:1.45;outline:none;box-sizing:border-box;resize:vertical">${_esc(keep)}</textarea>
+    <div style="display:flex;justify-content:space-between;gap:12px;font-size:11px;color:var(--text3);line-height:1.45;margin:6px 0 14px"><span>Also sent: your name and email, app version, phone type and last screen. Not your workouts.</span><span id="rp-n" style="white-space:nowrap">${keep.length} / ${RP_LEN}</span></div>
+    <button class="v4btn primary" id="rp-send" onclick="sendReport()">Send</button>
+    <div id="rp-mine"></div>`;
+  _rpRenderMine();
+}
+function _rpRenderMine(){
+  const el=document.getElementById('rp-mine'); if(!el) return; const L=_rpMine(), seen=_rpSeen();
+  el.innerHTML=L.length?`<div class="eyebrow" style="margin:22px 0 9px">Sent by you</div>`+L.map(r=>`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:9px"><div style="display:flex;justify-content:space-between;gap:10px;font-size:11px;color:var(--text3)"><span>${(RP_T[r.type]||RP_T.question)[1]} · ${_rpDay(r.created)}</span><b style="color:${r.status==='done'?'var(--green)':'var(--amber)'}">${r.status==='done'?'Done':'Sent'}</b></div><div style="font-size:14px;line-height:1.45;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere">${_esc(r.text||'')}</div>${r.reply?`<div style="font-size:13px;line-height:1.45;color:var(--text2);margin-top:8px;padding-left:10px;border-left:2px solid var(--accent);white-space:pre-wrap;overflow-wrap:anywhere"><b style="color:var(--text)">Answer:</b> ${_esc(r.reply)}</div>`:''}</div>`).join(''):'';
+  const un=L.filter(r=>r.reply&&seen[r.id]!==r.reply);
+  if(un.length&&!_isAdmin()){ const o={}; L.forEach(r=>{ if(r.reply) o[r.id]=r.reply; }); _lsSet('tr-rep-seen-v1',o); _rpBadge(); }
+}
+async function sendReport(){
+  if(_rpBusy) return; const el=document.getElementById('rp-text'), text=(el.value||'').trim().slice(0,RP_LEN);
+  if(text.length<5){ alert('Write a few words first, so it is clear what you mean.'); return; }
+  _rpDraft(); const b=document.getElementById('rp-send');
+  if(!_maySync()||!_srvLive){ alert('You need internet to send this. Your text is kept, so you can send it later.'); return; }
+  _rpBusy=true; b.textContent='Sending…'; b.disabled=true;
+  try{
+    const q=await db.collection('reports').where('uid','==',OWNER).get({source:'server'}), used=new Set(q.docs.map(d=>d.id));
+    let n=0; while(n<RP_MAX&&used.has(OWNER+'_'+n)) n++;
+    if(n>=RP_MAX) throw {full:1};
+    await db.doc('reports/'+OWNER+'_'+n).set({uid:OWNER,name:String((AUTH_USER&&AUTH_USER.displayName)||PROFILE.name||'').slice(0,80),email:String((AUTH_USER&&AUTH_USER.email)||'').toLowerCase(),type:_rpType,text,version:APP_VERSION,device:_rpDevice().slice(0,120),screen:_rpScreen,created:new Date().toISOString(),status:'new',reply:''});
+    try{ localStorage.removeItem('tr-rep-draft-v1'); }catch(e){} el.value='';
+    _toast('Sent. Thank you!'); _rpListen(); _rpForm();
+  }catch(e){
+    alert(e&&e.full?`You have ${RP_MAX} reports with the owner already. Please wait until some are handled.`:e&&e.code==='permission-denied'?'Sending is not switched on yet. Your text is kept. Please tell the owner.':'Not sent, your text is kept. '+_errTxt(e));
+    b.textContent='Send'; b.disabled=false;
+  }finally{ _rpBusy=false; }
+}
+// Owner: all reports
+function openReports(){ if(!_isAdmin()) return; _rpListen(); _rpView='list'; document.getElementById('report-sheet').classList.add('open'); renderReports(); }
+function renderReports(){
+  const el=document.getElementById('report-inner');
+  if(!REPORTS){ el.innerHTML='<div style="font-size:20px;font-weight:700;margin-bottom:8px">Reports</div><div style="font-size:13px;color:var(--text2);line-height:1.5">Nothing loaded. You need internet, and the rules for reports (rules-4-v120.txt) have to be published in Firebase.</div>'; return; }
+  const open=REPORTS.filter(r=>r.status!=='done'), done=REPORTS.filter(r=>r.status==='done'), L=_rpFilter==='done'?done:open;
+  const tab=(k,t)=>`<button onclick="_rpFilter='${k}';renderReports()" style="flex:1;padding:10px;border-radius:10px;border:1.5px solid ${_rpFilter===k?'var(--accent)':'var(--border)'};background:var(--bg3);color:var(--text);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${t}</button>`;
+  const btn=(t,js,c)=>`<button onclick="${js}" style="flex:1;padding:10px 6px;border-radius:9px;border:1px solid var(--border);background:var(--bg4);color:${c||'var(--text)'};font-family:inherit;font-size:12px;font-weight:700;cursor:pointer">${t}</button>`;
+  el.innerHTML=`<div style="font-size:20px;font-weight:700;margin-bottom:12px">Reports</div><div style="display:flex;gap:8px;margin-bottom:12px">${tab('new',`Open (${open.length})`)}${tab('done',`Done (${done.length})`)}</div>
+    ${L.length?L.map(r=>{ const id=_jsq(r.id), T=RP_T[r.type]||RP_T.question; return `<div style="background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;gap:10px"><b style="font-size:14px">${T[0]} ${T[1]}</b><span style="font-size:12px;color:var(--text3);white-space:nowrap">${_rpDay(r.created)}</span></div>
+      <div style="font-size:12px;color:var(--text3);margin-top:2px;overflow-wrap:anywhere">${_esc(r.name||'No name')} · ${_esc(r.email||'')}</div>
+      <div style="font-size:15px;line-height:1.45;margin:9px 0;white-space:pre-wrap;overflow-wrap:anywhere">${_esc(r.text||'')}</div>
+      <div style="font-size:11px;color:var(--text3);overflow-wrap:anywhere">${_esc([r.version,r.device,'screen: '+(r.screen||'—')].join(' · '))}</div>
+      ${r.reply?`<div style="font-size:13px;line-height:1.45;color:var(--text2);margin-top:8px;padding-left:10px;border-left:2px solid var(--accent);white-space:pre-wrap;overflow-wrap:anywhere"><b style="color:var(--text)">Your answer:</b> ${_esc(r.reply)}</div>`:''}
+      <div style="display:flex;gap:8px;margin-top:11px">${btn(r.reply?'Change answer':'Answer',`rpReply('${id}')`)}${r.status==='done'?btn('Open again',`rpSet('${id}',{status:'new'})`)+btn('Delete',`rpDelete('${id}')`,'var(--red)'):btn('Done',`rpSet('${id}',{status:'done'})`,'var(--green)')}</div></div>`; }).join('')
+      :`<div style="font-size:13px;color:var(--text3);padding:14px 0">${_rpFilter==='done'?'Nothing done yet.':'No open reports.'}</div>`}
+    ${open.length?`<button class="v4btn ghost" onclick="rpCopy()">Copy open reports as text</button>`:''}`;
+}
+function rpSet(id,d){ return db.doc('reports/'+id).update(d).catch(e=>alert('Not saved: '+_errTxt(e))); }
+function rpReply(id){ const r=(REPORTS||[]).find(x=>x.id===id); if(!r) return; const v=prompt('Your answer. The person sees it in the app.\n\n"'+String(r.text||'').slice(0,160)+'"',r.reply||''); if(v===null) return; rpSet(id,{reply:v.trim().slice(0,RP_LEN)}); }
+function rpDelete(id){ if(!confirm('Delete this report? The person no longer sees it either.')) return; db.doc('reports/'+id).delete().catch(e=>alert('Not deleted: '+_errTxt(e))); }
+function rpText(){ return 'Rifter reports, '+_fmtShort(todayStr())+'\n\n'+(REPORTS||[]).filter(r=>r.status!=='done').map((r,i)=>`${i+1}. ${(RP_T[r.type]||RP_T.question)[1]}, ${_rpDay(r.created)} (${[r.version,r.device,'screen: '+(r.screen||'—')].join(', ')})\n${r.text}`).join('\n\n'); }
+async function rpCopy(){ const t=rpText(); try{ await navigator.clipboard.writeText(t); _toast('Copied, without names'); }catch(e){ prompt('Copy this text:',t); } }
 function openPrivacy(){
   const s=(t,x)=>`<div style="font-size:14px;font-weight:700;margin:16px 0 4px">${t}</div><div style="font-size:13px;color:var(--text2);line-height:1.55">${x}</div>`;
   const g=document.getElementById('privacy'); g.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:24px 20px 40px"><button onclick="document.getElementById('privacy').style.display='none'" style="background:none;border:none;color:var(--accent);font-family:inherit;font-size:14px;font-weight:700;padding:6px 0;cursor:pointer">‹ Back</button>
     <div style="font-size:24px;font-weight:800;margin-top:10px">Your data in Rifter</div>
-    ${s('What is saved','Your name and email from Google, the day you joined, your last active day, your level, and what you enter yourself: workouts, programs, notes, equipment, bodyweight and waist.')}
+    ${s('What is saved','Your name and email from Google, the day you joined, your last active day, your level, and what you enter yourself: workouts, programs, notes, equipment, bodyweight and waist. If you send a report: your text, app version, phone type and the last screen you used.')}
     ${s('Where','On your own device, and in a Google Firebase database, so it works on all your devices.')}
-    ${s('Who can see it','Other users can\'t see anything of you. In the app, the owner sees your name, email, join date, last active day and number of workouts, not the workouts themselves. As manager of the database, the owner could technically open the saved data in Firebase.')}
+    ${s('Who can see it','Other users can\'t see anything of you. In the app, the owner sees your name, email, join date, last active day and number of workouts, not the workouts themselves. The owner also reads the reports you send. As manager of the database, the owner could technically open the saved data in Firebase.')}
     ${s('What it is used for','Only to make the app work. There are no ads and the app has no trackers.')}
     ${s('Other services','Google handles the sign-in. Fonts and a chart library are loaded from Google and Cloudflare, which see your IP address when that happens.')}
-    ${s('Delete it','Profile → Account &amp; sync → Delete my account. Your workouts, settings and your line in the list are deleted. You can also save a copy first with Back up everything.')}
+    ${s('Delete it','Profile → Account &amp; sync → Delete my account. Your workouts, settings, reports and your line in the list are deleted. You can also save a copy first with Back up everything.')}
     <div style="font-size:12px;color:var(--text3);margin-top:20px">Questions? Ask the person who gave you access. Last changed: 24 December 2026.</div></div>`;
   g.style.display='block'; g.scrollTop=0;
 }
@@ -3367,7 +3478,7 @@ function refreshActiveView() {
 }
 
 // ── NAV ────────────────────────────────────────────────────────────────────
-function switchView(name) {
+function switchView(name) { if(name!=='profile') _rpScreen=name;
   if(name!=='progress'&&typeof _liftOpen!=='undefined') _liftOpen=null; // v97: no extra Back press later
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
   document.querySelectorAll('.nb[id]').forEach(b=>b.classList.remove('active'));
@@ -6504,7 +6615,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v119';
+const APP_VERSION='v120';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -7175,6 +7286,7 @@ function renderProfile() {
   // Settings — short values
   { const ra=document.getElementById('profile-rest-short'); if(ra) ra.textContent=_raOn()?'On':'Off'; }
   { const v=_lvl(), o=!_isAdmin()&&OWNER&&_lvD?_lvOf(_lvD,todayStr()):null, e=document.getElementById('profile-level-short'); if(e) e.textContent=LV[v]+(o&&o.until?' until '+_fmtShort(o.until):''); }
+  _rpBadge();
   { const pl=document.getElementById('profile-place-short'); if(pl) pl.textContent=_atHome()?'Home · '+(_homeGear().length+_myGear().length)+' items':'Gym'; }
   { const ab=document.getElementById('admin-block'); if(ab){ ab.style.display=_isAdmin()?'':'none'; const wn=(PEOPLE||[]).filter(x=>x.status==='waiting').length, ae=document.getElementById('profile-admin-short'); ae.textContent=!PEOPLE?'—':wn?wn+' waiting':PEOPLE.length+' in total'; ae.style.color=wn?'var(--amber)':''; } }
   { const lb=_lsGet('tr-last-backup',null), be=document.getElementById('profile-backup-short'); if(be) be.textContent=lb?'last '+_fmtShort(lb):'never'; }
@@ -7248,7 +7360,7 @@ function closeSyncModal(){document.getElementById('sync-modal').classList.remove
 const _SWITCH_WIPE=['tr-sess-v4','tr-sess-del-v1','tr-sess-dirty-v1','tr-meta-dirty-v1','tr-meta-v2','tr-meta-base-v1','tr-sess-seen-v1','tr-sess-orphans-v1',
   'tr-custom-v2','tr-plan-v1','tr-exlib-v1','tr-exnames-v1','tr-cycle-v1','tr-day-ov-v1','tr-profile-v1','tr-bw-v1','tr-programs-v1',
   'tr-prog-sched-v1','tr-vacation-v1','tr-pr-prefs-v1','tr-h-ovr-v1','tr-seed-tomb-v1','tr-cycle-sum-v1','tr-merge-backup-v1',
-  'tr-seed-bwlib-v1','tr-ab-seed-v1','tr-kpi-view-v1','tr-switch-backup-v1','tr-last-backup','tr-level'];
+  'tr-seed-bwlib-v1','tr-ab-seed-v1','tr-kpi-view-v1','tr-switch-backup-v1','tr-last-backup','tr-level','tr-rep-seen-v1','tr-rep-draft-v1'];
 
 // ── RECOVER WORKOUTS (v92) ──────────────────────────────────────────────────
 // Workouts that were on this phone but never reached the server are kept aside
@@ -8144,7 +8256,7 @@ function migrateBuiltinNames(){
 // Back closes the top sheet / screen instead of leaving the app.
 const _LAYERS=[
   ['finish-modal',()=>closeFinishModal()],['feedback-modal',()=>skipFeedback()],['planchg-modal',()=>skipPlanChanges()],
-  ['profile-edit-modal',()=>closeProfileEdit()],['bw-modal',()=>closeBwLog()],['sync-modal',()=>closeSyncModal()],['admin-sheet',()=>closeAdmin()],
+  ['profile-edit-modal',()=>closeProfileEdit()],['bw-modal',()=>closeBwLog()],['sync-modal',()=>closeSyncModal()],['admin-sheet',()=>closeAdmin()],['report-sheet',()=>closeReport()],['levels',()=>{document.getElementById('levels').style.display='none';}],['privacy',()=>{document.getElementById('privacy').style.display='none';}],
   ['ex-sheet',()=>closeSheet()],['prog-sheet',()=>closeProgSheet()],['addex-sheet',()=>closeAddLibEx()],['editex-sheet',()=>closeEditLibEx()],['exm-sheet',()=>closeMerge()],['exd-sheet',()=>closeExDetail()],
   ['day-override-sheet',()=>closeDayOverrideSheet()],['add-day-sheet',()=>closeAddDaySheet()],['new-prog-sheet',()=>closeNewProgSheet()],
   ['activate-prog-sheet',()=>closeActivateProgSheet()],['vacation-sheet',()=>closeVacationSheet()],['pr-edit-sheet',()=>closePrEditSheet()],
@@ -8152,7 +8264,7 @@ const _LAYERS=[
   ['detail-sheet',()=>closeDetail()],['workout-view',()=>minimizeWk()]
 ];
 function _openLayers(){
-  return _LAYERS.map(([id,fn],i)=>{ const el=document.getElementById(id); if(!el||!el.classList.contains('open')) return null;
+  return _LAYERS.map(([id,fn],i)=>{ const el=document.getElementById(id); if(!el||!(el.classList.contains('open')||((id==='levels'||id==='privacy')&&el.style.display==='block'))) return null;
     return {id,fn,z:(+getComputedStyle(el).zIndex||0),i}; }).filter(Boolean).sort((a,b)=>b.z-a.z||a.i-b.i);
 }
 function _backDepth(){ return _openLayers().length+(typeof _liftOpen!=='undefined'&&_liftOpen&&document.getElementById('view-progress')?.classList.contains('active')?1:0); }
@@ -8174,7 +8286,7 @@ window.addEventListener('popstate',()=>{
 (function(){
   let t=null; const kick=()=>{ clearTimeout(t); t=setTimeout(_backSync,30); };
   const mo=new MutationObserver(kick);
-  _LAYERS.forEach(([id])=>{ const el=document.getElementById(id); if(el) mo.observe(el,{attributes:true,attributeFilter:['class']}); });
+  _LAYERS.forEach(([id])=>{ const el=document.getElementById(id); if(el) mo.observe(el,{attributes:true,attributeFilter:['class','style']}); });
   const lift=document.getElementById('pg-lift-detail'); if(lift) mo.observe(lift,{attributes:true,attributeFilter:['style']});
 })();
 
