@@ -1415,6 +1415,12 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
       <div class="val" id="profile-lib-short">—</div>
       <div class="arrow">›</div>
     </div>
+    <div class="v4set-row" onclick="openPlaceSheet()">
+      <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg>
+      <div class="lbl">Where I train</div>
+      <div class="val" id="profile-place-short">—</div>
+      <div class="arrow">›</div>
+    </div>
     <div class="v4set-row" onclick="openVacationSheet()">
       <svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
       <div class="lbl">Holiday Mode</div>
@@ -2620,7 +2626,7 @@ function deleteEditEx(ei) {
 function openEditAddEx(){
   if(!editSession)return;
   _editReadTop();
-  _wkPick={muscle:null,swap:null,edit:true};
+  _wkPick={muscle:null,swap:null,edit:true}; _gearAll=false;
   document.getElementById('sheet-title').textContent='Add Exercise';
   document.getElementById('ex-sheet').classList.add('open');
   document.getElementById('sheet-search').value='';filterSheet('');
@@ -2683,7 +2689,7 @@ async function saveLibrary() {
 
 // ── EXERCISE LIBRARY ───────────────────────────────────────────────────────
 function openLibrary() {
-  _lib={q:'',m:null,showCat:false};
+  _lib={q:'',m:null,showCat:false}; _gearAll=false;
   syncLibraryFromAllSources();
   renderLibrary();
   document.getElementById('lib-overlay').classList.add('open');
@@ -2706,6 +2712,45 @@ function libEquip(n){
   if(/bodyweight|bw|ab wheel|band/.test(t)) return 'Bodyweight';
   return 'Other';
 }
+// ── WHERE I TRAIN (v111) ───────────────────────────────────────────────────
+// At the gym everything is available; at home only the equipment you ticked. Nothing is deleted, only hidden from the lists.
+const GEAR=[['bb','Barbell & plates'],['db','Dumbbells'],['kb','Kettlebells'],['tower','Pull-up bar / dip tower'],['att','Leg attachment on the bench'],['abw','Ab wheel'],['band','Resistance bands'],['cable','Cable station'],['machine','Machines']];
+function _gearOf(n){
+  const t=_tool(n).toLowerCase(), l=n.toLowerCase();
+  if(/^ab ?wheel|ab rollout/.test(l)||/ab wheel/.test(t)) return 'abw';
+  if(/^(bb|barbell|ez|ez.?bar|trap.?bar|plates?)$/.test(t)) return 'bb';
+  if(/^(db|dumbbells?)$/.test(t)) return 'db';
+  if(/^(kb|kettlebell)$/.test(t)) return 'kb';
+  if(/attachment/.test(t)) return 'att';
+  if(/machine|smith|hammer/.test(t)||(!t&&/machine|hammer strength|leg press/.test(l))) return 'machine';
+  if(/cable|rope/.test(t)) return 'cable';
+  if(/band/.test(t)) return 'band';
+  if(/pull.?up|chin.?up|\bdips?\b|hanging|dead hang/.test(l)&&!/chair|bench dip/.test(l)) return 'tower';
+  return '';
+}
+const _atHome=()=>PROFILE.place==='home';
+function _homeGear(){ return Array.isArray(PROFILE.homeGear)?PROFILE.homeGear:_guessGear(); }
+// First time: tick what was used in the last 90 days (never machines or cables, those are gym equipment)
+function _guessGear(){ const from=_addDays(todayStr(),-90), g=new Set(); all().forEach(x=>{ if(x.date>=from) (x.exercises||[]).forEach(e=>{ const k=_gearOf(e.name); if(k&&k!=='machine'&&k!=='cable') g.add(k); }); }); return g.size?[...g]:['db','tower']; }
+function _canDo(n){ if(!_atHome()) return true; const g=_gearOf(n); return !g||_homeGear().includes(g); }
+let _gearAll=false; // "Show all" in the pickers, until the list is opened again
+function _gearLine(hidden,redraw){
+  if(!_atHome()||(!hidden&&!_gearAll)) return '';
+  return `<div class="gear-line" style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;color:var(--text2);background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin:8px 0"><span>🏠 ${_gearAll?'Showing gym exercises too':`${hidden} gym exercise${hidden!==1?'s':''} hidden`}</span><button onclick="_gearAll=!_gearAll;${redraw}" style="background:none;border:none;color:var(--accent);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;padding:2px 4px;white-space:nowrap">${_gearAll?'Hide':'Show all'}</button></div>`;
+}
+function _progNeedsGym(p){ return [...new Set(_progExercises(p).flatMap(g=>g.ex))].filter(n=>!_canDo(n)); }
+let _placeDraft=null;
+function openPlaceSheet(){ _placeDraft={place:PROFILE.place==='home'?'home':'gym',gear:new Set(_homeGear())}; _renderPlace(); document.getElementById('add-day-sheet').classList.add('open'); }
+function _renderPlace(){
+  const d=_placeDraft, big=(k,ic,t,x)=>`<button onclick="_placeDraft.place='${k}';_renderPlace()" style="flex:1;padding:14px 10px;border-radius:12px;border:1.5px solid ${d.place===k?'var(--accent)':'var(--border)'};background:${d.place===k?'rgba(212,255,58,.08)':'var(--bg3)'};color:var(--text);font-family:inherit;cursor:pointer;text-align:left"><div style="font-size:15px;font-weight:700">${ic} ${t}</div><div style="font-size:11px;color:var(--text3);margin-top:3px;line-height:1.35">${x}</div></button>`;
+  document.getElementById('add-day-inner').innerHTML=`<div style="font-size:20px;font-weight:700;margin-bottom:12px">Where do you train?</div>
+    <div style="display:flex;gap:10px;margin-bottom:16px">${big('home','🏠','Home','Only what you have there')}${big('gym','🏋️','Gym','All exercises')}</div>
+    ${d.place==='home'?`<div class="eyebrow" style="margin-bottom:8px">My equipment at home</div>
+    <div class="pg-rows" style="margin-bottom:16px">${GEAR.map(([k,t])=>`<label style="display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--border);font-size:14px;cursor:pointer"><input type="checkbox" ${d.gear.has(k)?'checked':''} onchange="this.checked?_placeDraft.gear.add('${k}'):_placeDraft.gear.delete('${k}')" style="width:20px;height:20px;accent-color:#d4ff3a;flex-shrink:0">${t}</label>`).join('')}</div>`:''}
+    <button class="v4btn primary" onclick="savePlace()">Save</button>
+    <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">Your programs, history and records stay the same. The lists only hide what you can't do here.</div>`;
+}
+function savePlace(){ PROFILE.place=_placeDraft.place; if(_placeDraft.place==='home') PROFILE.homeGear=GEAR.map(g=>g[0]).filter(k=>_placeDraft.gear.has(k)); saveProfileData(); closeAddDaySheet(); refreshActiveView(); if(activeWorkout) renderWkEx(); }
 function libVisible(){ return EX_LIBRARY.filter(e=>!e.hidden); }
 function renderLibrary() {
   const el=document.getElementById('lib-inner');
@@ -2733,7 +2778,7 @@ function renderLibBody(){
   const el=document.getElementById('lib-body'); if(!el) return;
   let by='region'; try{ by=localStorage.getItem('tr-lib-by')||'region'; }catch(e){}
   if(by!=='equip') by='region';
-  const vis=libVisible().map(e=>e.name);
+  const visAll=libVisible().map(e=>e.name), vis=visAll.filter(n=>_gearAll||_canDo(n));
   const q=_lib.q, m=_lib.m;
   // Figure: brighter = more of your exercises train this muscle
   const cnt={}; BM_KEYS.forEach(k=>cnt[k]=0);
@@ -2748,6 +2793,7 @@ function renderLibBody(){
   html+=`<div class="lib-bm" style="margin:0 -16px">${bmPickerHead(fill,m,'libPickMuscle','Brighter = more of your exercises train it',chips)}</div>`;
   const list=bmFilter(vis,q,m);
   html+=`<div class="bm-seg" style="margin:4px 0 14px"><button class="${by==='region'?'on':''}" onclick="setLibBy('region')">Body part</button><button class="${by==='equip'?'on':''}" onclick="setLibBy('equip')">Equipment</button></div>`;
+  html+=_gearLine(visAll.concat(bmCatalogNew(visAll)).filter(n=>!_canDo(n)).length,'renderLibBody()');
   if(!vis.length) html+=`<div style="text-align:center;padding:24px;color:var(--text3);font-size:13px">Your library is empty. Tap <b style="color:var(--green)">+ Add</b> or pick a starter exercise below.</div>`;
   else if(!list.length) html+=`<div style="text-align:center;padding:16px;color:var(--text3);font-size:13px">None of your exercises match.</div>`;
   else {
@@ -2760,7 +2806,7 @@ function renderLibBody(){
       html+=`<div style="margin-bottom:18px"><div class="lib-gh">${_esc(g)} <span>${exs.length}</span></div>${exs.map(n=>_libRow(n,true)).join('')}</div>`; });
   }
   // Starter exercises the user does not have yet
-  const cat=bmCatalogNew(vis);
+  const catL=bmCatalogNew(visAll), cat=catL.filter(n=>_gearAll||_canDo(n));
   if(cat.length){
     if(q||m){ const cf=bmFilter(cat,q,m); if(cf.length) html+=`<div class="lib-gh" style="margin-top:6px">Starter exercises <span>${cf.length}</span></div>${cf.map(n=>_libRow(n,false)).join('')}`; }
     else html+=`<button class="lib-more" onclick="libToggleCat()">${_lib.showCat?'Hide':'Browse'} ${cat.length} starter exercises ${_lib.showCat?'▴':'▾'}</button>${_lib.showCat?cat.slice().sort((a,b)=>a.localeCompare(b)).map(n=>_libRow(n,false)).join(''):''}`;
@@ -3273,7 +3319,7 @@ function renderToday() {
   const metaEl=document.getElementById('today-meta');
   metaEl.innerHTML=`
     <div class="v4h" style="padding:8px 4px 12px">
-      <div id="brand" style="display:flex;align-items:center;gap:9px;margin-bottom:14px">${RIFTER_LOGO}<span style="font-family:var(--fd);font-size:24px;line-height:1;letter-spacing:.06em;color:var(--text)">RIFTER</span></div>
+      <div id="brand" style="display:flex;align-items:center;gap:9px;margin-bottom:14px">${RIFTER_LOGO}<span style="font-family:var(--fd);font-size:24px;line-height:1;letter-spacing:.06em;color:var(--text)">RIFTER</span><button id="place-chip" onclick="openPlaceSheet()" style="margin-left:auto;padding:6px 11px;border-radius:20px;border:1px solid var(--border);background:var(--bg3);color:var(--text2);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">${_atHome()?'🏠 Home':'🏋️ Gym'} ▾</button></div>
       <div class="v4h-eyebrow">${dateLong} · W${isoWeek(today)}${info.isPre||!_cycTxt(today)?'':' · '+_esc(_cycTxt(today))}</div>
       <div class="v4h-title" style="display:flex;justify-content:space-between;align-items:baseline">
         <span>Today</span>
@@ -3363,7 +3409,7 @@ function renderToday() {
           <div class="v4hero-prog">${info._ov?'changed':_weekOf(today)}</div>
         </div>
       </div>
-      <div class="v4hero-info">${exList.length} exercise${exList.length!==1?'s':''}</div>
+      <div class="v4hero-info">${exList.length} exercise${exList.length!==1?'s':''}${(k=>k?` · <span style="color:var(--amber)">${k} can't be done at home, swap ${k!==1?'them':'it'} in the workout</span>`:'')(exList.filter(n=>!_canDo(n)).length)}</div>
       ${_lastTimeHtml(info.dayType,today)}
       ${bmTodayHtml(exList,info.dayType,today)}
       ${exRows?`<div class="v4hero-list">${exRows}</div>`:''}
@@ -3445,7 +3491,7 @@ function renderToday() {
 }
 
 // v108: shown when no program is running
-function _progLine(p){ const n=(p.cyclePattern||[]).filter(t=>t&&t!=='REST').length; return n?`${n} workout${n!==1?'s':''} per ${p.cyclePattern.length} days`:'rest days only'; }
+function _progLine(p){ const n=(p.cyclePattern||[]).filter(t=>t&&t!=='REST').length, g=_progNeedsGym(p).length; return n?`${n} workout${n!==1?'s':''} per ${p.cyclePattern.length} days${g?` · ${g} gym exercise${g!==1?'s':''}`:''}`:'rest days only'; }
 function _progLastDone(p){ // last workout logged while this program was running
   const es=PROGRAM_SCHEDULE.filter(e=>e.programId===p.id);
   let d=''; all().forEach(x=>{ if(x.dayType!=='REST'&&x.date<=todayStr()&&x.date>d&&(es.some(e=>x.date>=e.startDate&&(!e.endDate||x.date<e.endDate))||(p.id===P8_ID&&/^C\d+·D/.test(x.label||'')))) d=x.date; });
@@ -4221,12 +4267,15 @@ function renderTableExercise(ex,ei,total){
   </div>`;
 }
 
+// v111: the line under a ticked set moves along with its exercise
+function _moveVerdicts(f){ const v=activeWorkout&&activeWorkout._verdict; if(!v) return; const nx={}; Object.keys(v).forEach(k=>{ const i=f(+k); if(i!=null) nx[i]=v[k]; }); activeWorkout._verdict=nx; }
 function moveExWk(ei, dir) {
   if(!activeWorkout)return;
   const exs=activeWorkout.exercises;
   const ni=dir==='up'?ei-1:ei+1;
   if(ni<0||ni>=exs.length)return;
   [exs[ei],exs[ni]]=[exs[ni],exs[ei]];
+  _moveVerdicts(i=>i===ei?ni:i===ni?ei:i);
   const as=activeWorkout._activeSet;
   if(as){ const a=as[ei], b=as[ni]; if(b==null) delete as[ei]; else as[ei]=b; if(a==null) delete as[ni]; else as[ni]=a; }
   renderWkEx();
@@ -4241,6 +4290,7 @@ function removeExWk(ei){
   const msg=`Remove "${ex.name}" from this workout?`+(doneCnt?`\n\n${doneCnt} completed set${doneCnt>1?'s':''} will be lost.`:'')+`\n\n(Your program is not changed — you'll be asked at the end.)`;
   if(!confirm(msg))return;
   activeWorkout.exercises.splice(ei,1);
+  _moveVerdicts(i=>i===ei?null:i>ei?i-1:i);
   // shift per-exercise active-set pointers
   if(activeWorkout._activeSet){
     const nx={};
@@ -4289,6 +4339,8 @@ function updSet(ei,si,f,v){if(v===null)return;if(activeWorkout){const st=activeW
 function toggleSet(ei,si) {
   if(!activeWorkout)return;
   const set=activeWorkout.exercises[ei].sets[si];
+  // v111: a set without reps used to disappear silently when saving
+  if(!set.done&&!(+set.r>0)){ _toast(isTimeBased(activeWorkout.exercises[ei].name)?'Fill in the seconds first':'Fill in the reps first'); return; }
   set.done=!set.done;
   const ex=activeWorkout.exercises[ei];
   // v99: one-line verdict for the set just ticked
@@ -4480,8 +4532,9 @@ function _prevNote(name,beforeDate){
   return null;
 }
 function _noteLine(ex,ei){
+  const _ng=_canDo(ex.name)?'':`<div class="gear-warn" onclick="openSwapWk(${ei})" style="display:inline-block;font-size:12px;font-weight:700;color:var(--amber);background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);border-radius:8px;padding:6px 10px;margin:6px 0;cursor:pointer">🏠 Not at home · Swap ›</div>`;
   const pn=ex.note?null:_prevNote(ex.name,activeWorkout.date);
-  return `<div class="fnote" onclick="editExNote(${ei})">${ex.note?`📝 ${_esc(ex.note)}`:`＋ Note${pn?` <span style="color:var(--text4)">· last time: ${_esc(pn.note)}</span>`:''}`}</div>`;
+  return _ng+`<div class="fnote" onclick="editExNote(${ei})">${ex.note?`📝 ${_esc(ex.note)}`:`＋ Note${pn?` <span style="color:var(--text4)">· last time: ${_esc(pn.note)}</span>`:''}`}</div>`;
 }
 function discardWorkout(){
   if(!activeWorkout) return;
@@ -4493,6 +4546,7 @@ function discardWorkout(){
 // Workout "Add exercise" / "Swap" sheet with body-map filter
 let _wkPick={muscle:null,swap:null};
 function openSheet() {
+  _gearAll=false;
   _wkPick={muscle:null,swap:null};
   document.getElementById('sheet-title').textContent='Add Exercise';
   document.getElementById('ex-sheet').classList.add('open');
@@ -4500,6 +4554,7 @@ function openSheet() {
 }
 function openSwapWk(ei){
   const ex=activeWorkout?.exercises[ei]; if(!ex) return;
+  _gearAll=false;
   _wkPick={muscle:null,swap:{ei,name:ex.name}};
   document.getElementById('sheet-title').textContent='Swap '+_shortName(ex.name);
   document.getElementById('ex-sheet').classList.add('open');
@@ -4522,17 +4577,19 @@ function filterSheet(v) {
     `<span style="color:var(--accent);opacity:.6">●</span> already in this workout`);
   const chk=n=>added.has(n)?'<div class="schk"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>':'';
   const planNames=[...new Set(groups.flatMap(g=>g.ex))];
-  const libNames=bmUserExNames().filter(n=>!planNames.includes(n)).sort();
-  const catNames=bmCatalogNew([...planNames,...libNames]);
-  let html='';
+  const libAll=bmUserExNames().filter(n=>!planNames.includes(n)).sort(), catAll=bmCatalogNew([...planNames,...libAll]);
+  const okG=n=>_gearAll||_canDo(n), hid=[...planNames,...libAll,...catAll].filter(n=>!_canDo(n)).length;
+  const libNames=libAll.filter(okG), catNames=catAll.filter(okG);
+  let html=_gearLine(hid,"filterSheet(document.getElementById('sheet-search').value)");
+  if(html) html=`<div style="padding:0 16px">${html}</div>`;
   if(sw && !m){
     // Swap: best alternatives for the same main muscles
-    const alts=bmFilter(bmAlternatives(sw.name,[...planNames,...libNames,...catNames]).filter(n=>!added.has(n)),v,null);
+    const alts=bmFilter(bmAlternatives(sw.name,[...planNames.filter(okG),...libNames,...catNames]).filter(n=>!added.has(n)),v,null);
     html+=`<div class="sglbl">Same muscles as ${_esc(_shortName(sw.name))}</div>`;
     html+=alts.length?alts.slice(0,25).map(n=>bmItem(n,'wkPickEx',null)).join(''):`<div style="padding:12px 16px;color:var(--text3);font-size:13px">No close match. Tap a muscle above or search.</div>`;
   } else {
     groups.forEach(g=>{
-      const f=bmFilter(g.ex,v,m); if(!f.length) return;
+      const f=bmFilter(g.ex.filter(okG),v,m); if(!f.length) return;
       html+=`<div class="sglbl">${_esc(g.g)}</div>`+f.map(n=>bmItem(n,'wkPickEx',m,chk(n))).join('');
     });
     const lf=bmFilter(libNames,v,m);
@@ -4540,7 +4597,7 @@ function filterSheet(v) {
     if(v||m){ const cf=bmFilter(catNames,v,m); if(cf.length) html+=`<div class="sglbl">All exercises</div>`+cf.map(n=>bmItem(n,'wkPickEx',m)).join(''); }
     else if(catNames.length) html+=`<div class="sglbl">All exercises</div><div style="padding:8px 16px 14px;color:var(--text3);font-size:12px">${catNames.length} more exercises. Tap a muscle or search to see them.</div>`;
   }
-  const allKnown=new Set([...planNames,...libNames,...BM_CATALOG]);
+  const allKnown=new Set([...planNames,...libAll,...BM_CATALOG]);
   if(v&&![...allKnown].some(n=>n.toLowerCase()===v.toLowerCase()))
     html+=`<div class="sglbl">Custom</div><div class="sitem" onclick="wkPickEx('${_jsq(v)}',true)"><div><div class="sitem-name">+ "${_esc(v)}"</div><div class="sitem-sub">${sw?'Swap to custom exercise':'Add as custom'}</div></div></div>`;
   document.getElementById('sheet-list').innerHTML=html||`<div style="padding:20px;text-align:center;color:var(--text3)">No results</div>`;
@@ -4560,9 +4617,11 @@ function doSwapWk(newName){
   if(hasDone){
     ex.sets=ex.sets.filter(s=>s.done);
     activeWorkout.exercises.splice(ei+1,0,neu);
+    _moveVerdicts(i=>i>ei?i+1:i);
     if(activeWorkout._activeSet){ const nx={}; Object.keys(activeWorkout._activeSet).forEach(k=>{const i=+k; nx[i>ei?i+1:i]=activeWorkout._activeSet[k];}); delete nx[ei]; activeWorkout._activeSet=nx; }
   } else {
     activeWorkout.exercises[ei]=neu;
+    _moveVerdicts(i=>i===ei?null:i);
     if(activeWorkout._activeSet) delete activeWorkout._activeSet[ei];
   }
   renderWkEx();
@@ -5131,7 +5190,7 @@ function renderProgGroups(dayType) {
           <button class="ex-mv" onclick="moveExInPlan('${dtSafe}','${safe}','down')" ${fi===flat.length-1?'style="opacity:.2;pointer-events:none"':''}>▼</button>
         </div>
         <div style="flex:1;min-width:0">
-          <div class="cd-ex-name">${_esc(nm)}</div>${bmMuscles(nm).p.length?`<div class="bm-libtag">${bmMuscles(nm).p.map(k=>BM_M[k]).join(' · ')}</div>`:''}
+          <div class="cd-ex-name">${_esc(nm)}${_canDo(nm)?'':' <span style="font-size:11px;color:var(--amber);font-weight:600">not at home</span>'}</div>${bmMuscles(nm).p.length?`<div class="bm-libtag">${bmMuscles(nm).p.map(k=>BM_M[k]).join(' · ')}</div>`:''}
         </div>
         ${prog?`<button onclick="editExTarget('${dtSafe}','${safe}')" style="font-size:11px;font-weight:700;color:var(--accent);background:rgba(212,255,58,.1);border:1px solid rgba(212,255,58,.25);border-radius:8px;padding:3px 8px;cursor:pointer;flex-shrink:0;font-family:var(--fm)">${setsLbl}</button>`:''}
       </div>
@@ -5189,14 +5248,14 @@ let progSheetDayType='';
 let _progPick={muscle:null,swap:null};
 function openProgSheet(dayType) {
   progSheetDayType=dayType;
-  _progPick={muscle:null,swap:null};
+  _progPick={muscle:null,swap:null}; _gearAll=false;
   document.getElementById('prog-sheet-title').textContent=`Add to ${dayType}`;
   document.getElementById('prog-sheet-search').value='';filterProgSheet('');
   document.getElementById('prog-sheet').classList.add('open');
 }
 function openSwapProg(dayType, name){
   progSheetDayType=dayType;
-  _progPick={muscle:null,swap:{name}};
+  _gearAll=false; _progPick={muscle:null,swap:{name}};
   document.getElementById('prog-sheet-title').textContent=`Swap ${_shortName(name)}`;
   document.getElementById('prog-sheet-search').value='';filterProgSheet('');
   document.getElementById('prog-sheet').classList.add('open');
@@ -5208,8 +5267,9 @@ function progPickEx(name, isNew=false){ if(_progPick.swap) doSwapProg(name); els
 function filterProgSheet(v) {
   const plan=_getEditPlan();
   const existing=new Set((plan[progSheetDayType]||[]).flatMap(g=>g.ex));
-  const known=bmUserExNames().filter(n=>!existing.has(n)).sort();
-  const cat=bmCatalogNew([...known,...existing]);
+  const knownAll=bmUserExNames().filter(n=>!existing.has(n)).sort(), catAll=bmCatalogNew([...knownAll,...existing]);
+  const okG=n=>_gearAll||_canDo(n), hid=[...knownAll,...catAll].filter(n=>!_canDo(n)).length;
+  const known=knownAll.filter(okG), cat=catAll.filter(okG);
   const m=_progPick.muscle, sw=_progPick.swap;
   // Figure coloured by weekly coverage of the plan being edited
   const prog=_editProgId?PROGRAMS.find(p=>p.id===_editProgId):null;
@@ -5218,7 +5278,8 @@ function filterProgSheet(v) {
   const fill=k=>[bmZoneColor(k,cov.sets[k]),k===m||!m?1:.45];
   const chips=low.length&&!m?`<div class="eyebrow" style="margin-top:10px;color:var(--amber)">Light in this plan</div><div class="bm-chips" style="margin-top:4px">${low.slice(0,4).map(k=>`<button class="bm-chip warn" onclick="progPickMuscle('${k}')">${BM_M[k]}</button>`).join('')}</div>`:'';
   document.getElementById('prog-sheet-bm').innerHTML=bmPickerHead(fill,m,'progPickMuscle','Colours = sets per week in this plan',chips);
-  let html='';
+  let html=_gearLine(hid,"filterProgSheet(document.getElementById('prog-sheet-search').value)");
+  if(html) html=`<div style="padding:0 16px">${html}</div>`;
   if(sw && !m){
     const alts=bmFilter(bmAlternatives(sw.name,[...known,...cat]),v,null);
     html+=`<div class="sglbl">Same muscles as ${_esc(_shortName(sw.name))}</div>`;
@@ -5229,7 +5290,7 @@ function filterProgSheet(v) {
     const cf=bmFilter(cat,v,m);
     if(cf.length) html+=`<div class="sglbl">All exercises</div>`+cf.map(n=>bmItem(n,'progPickEx',m)).join('');
   }
-  const allN=[...known,...BM_CATALOG,...existing];
+  const allN=[...knownAll,...BM_CATALOG,...existing];
   if(v&&!allN.some(n=>n.toLowerCase()===v.toLowerCase())){
     html+=`<div class="sitem" onclick="progPickEx('${_jsq(v)}',true)"><div><div class="sitem-name">+ "${_esc(v)}"</div><div class="sitem-sub">${sw?'Swap to new exercise':'Add new exercise'}</div></div></div>`;
   }
@@ -5522,8 +5583,9 @@ function _isTestLift(name,e,prev,meta){
 function _normHist(name,prog,meta){
   const norm=[]; let test=null;
   exSessions(name).forEach(e=>{
-    if(_inDeload(prog,e.date)) return;
-    if(norm.length&&_inTest(prog,e.date)&&_isTestLift(name,e,norm[norm.length-1],meta)){ test=e; return; }
+    const ph=phaseOn(e.date)?.type; // v111: also deload and test weeks of the program that ran on that day
+    if(ph==='deload'||_inDeload(prog,e.date)) return;
+    if(norm.length&&(ph==='test'||_inTest(prog,e.date))&&_isTestLift(name,e,norm[norm.length-1],meta)){ test=e; return; }
     norm.push(e); test=null;
   });
   return {norm,test};
@@ -6105,7 +6167,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v110';
+const APP_VERSION='v111';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -6666,6 +6728,7 @@ function renderProfile() {
   }
 
   // Settings — short values
+  { const pl=document.getElementById('profile-place-short'); if(pl) pl.textContent=_atHome()?'Home · '+_homeGear().length+' items':'Gym'; }
   { const ab=document.getElementById('admin-block'); if(ab){ ab.style.display=_isAdmin()?'':'none'; const wn=(PEOPLE||[]).filter(x=>x.status==='waiting').length, ae=document.getElementById('profile-admin-short'); ae.textContent=!PEOPLE?'—':wn?wn+' waiting':PEOPLE.length+' in total'; ae.style.color=wn?'var(--amber)':''; } }
   { const lb=_lsGet('tr-last-backup',null), be=document.getElementById('profile-backup-short'); if(be) be.textContent=lb?'last '+_fmtShort(lb):'never'; }
   { const rn=_orphans().length, re=document.getElementById('profile-recover-short'); if(re){ re.textContent=rn?rn+' found':'none'; re.style.color=rn?'var(--amber)':''; } }
