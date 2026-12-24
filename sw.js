@@ -1,4 +1,4 @@
-const CACHE = 'rifter-v111';
+const CACHE = 'rifter-v113';
 const ASSETS = ['./index.html','./manifest.json','./rifter-192.png','./rifter-512.png'];
 // Sync library: cached when possible so the app can reconnect after an offline start.
 // Optional — a failure here never blocks the install.
@@ -43,5 +43,13 @@ self.addEventListener('fetch', e => {
       caches.open(CACHE).then(c=>c.put(e.request,cl));
       return r;
     }).catch(()=>Response.error());
+  }));
+});
+// v113: tapping "Rest is over" opens the app
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(l => {
+    const c=l.find(x=>x.url.includes('/8day-tracker/'));
+    return c ? c.focus() : self.clients.openWindow('./index.html');
   }));
 });

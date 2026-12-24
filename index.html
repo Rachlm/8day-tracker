@@ -1217,11 +1217,14 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
 <!-- BODYWEIGHT LOG MODAL -->
 <div class="mbg" id="bw-modal" onclick="if(event.target===this)closeBwLog()">
   <div class="mbox">
-    <h2>Log Bodyweight</h2>
+    <h2>Log weight and waist</h2>
     <label>Date</label>
-    <input type="date" id="bw-date-input">
+    <input type="date" id="bw-date-input" onchange="_bwFill()">
     <label>Weight (kg)</label>
     <input type="text" id="bw-input" placeholder="e.g. 82.5" inputmode="decimal" autocomplete="off">
+    <label>Waist (cm) · optional</label>
+    <input type="text" id="waist-input" placeholder="e.g. 88" inputmode="decimal" autocomplete="off">
+    <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px">Measure at navel height, in the morning, relaxed and always the same way. Once every 2 weeks is enough.</div>
     <div class="mbtns">
       <button class="mbtn" onclick="closeBwLog()">Cancel</button>
       <button class="mbtn primary" onclick="saveBwLog()">Save</button>
@@ -1353,12 +1356,13 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
       <div class="pg-card">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div class="eyebrow">Bodyweight</div>
-          <button onclick="openBwLog()" class="pg-linkbtn">+ Log weight</button>
+          <button onclick="openBwLog()" class="pg-linkbtn">+ Log</button>
         </div>
         <div id="bw-latest" style="font-size:13px;color:var(--text2);margin:10px 0 8px"></div>
         <div style="position:relative;height:180px"><canvas id="bw-cvs"></canvas></div>
         <div id="bw-empty" style="display:none;text-align:center;padding:16px 0;font-size:13px;color:var(--text3)">No weight logs yet. Log your weight to track the trend.</div>
       </div>
+      <div class="pg-card" id="waist-card"></div>
       <div style="font-size:11px;color:var(--text3);padding:0 4px">Your latest logged weight is also used for bodyweight lifts (pull-ups, dips) when estimating strength.</div>
     </div>
   </div>
@@ -1419,6 +1423,12 @@ svg.bm-body .n{fill:#1f1f1f;stroke:var(--bg2);stroke-width:1.1}
       <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg>
       <div class="lbl">Where I train</div>
       <div class="val" id="profile-place-short">—</div>
+      <div class="arrow">›</div>
+    </div>
+    <div class="v4set-row" onclick="openRestAlert()">
+      <svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg>
+      <div class="lbl">Rest alert when locked</div>
+      <div class="val" id="profile-rest-short">Off</div>
       <div class="arrow">›</div>
     </div>
     <div class="v4set-row" onclick="openVacationSheet()">
@@ -1835,7 +1845,7 @@ function _nextEntry(ds){
 }
 // The old 8-day cycle becomes a normal saved program (once; a deleted one stays deleted)
 function _ensure8Day(){
-  if(PROGRAMS.some(p=>p.id===P8_ID)) return false;
+  if(PROGRAMS.some(p=>p.id===P8_ID)||!_had8Day()) return false; // only for someone who trained this cycle
   const plan={};
   CYCLE_PATTERN.forEach(dt=>{ if(dt!=='REST'&&!plan[dt]) plan[dt]=JSON.parse(JSON.stringify(getPlanEx(dt))); });
   PROGRAMS.push({id:P8_ID,name:'8-Day Cycle · Push Pull Legs',emoji:'🏋️',color:'#22c55e',cyclePattern:[...CYCLE_PATTERN],plan,planMeta:{},nextInOrder:true});
@@ -2216,7 +2226,8 @@ async function _linkDevice(u){
     const [ses,set]=await Promise.all([db.collection(b+'/sessions').get(src),db.doc(b+'/meta/settings').get(src)]);
     const mine=ses.docs.map(d=>d.data()).filter(x=>x&&!x.deleted);
     const empty=!set.exists; // settings are written last, so a move that stopped half-way is simply done again
-    const local=!OWNER&&!!trainerId()&&(US.length>0||PROGRAMS.length>0);
+    const own=_access==='admin'?US.length:US.filter(x=>!_isSeedSess(x)).length;
+    const local=!OWNER&&!!trainerId()&&(own>0||(_access==='admin'&&PROGRAMS.length>0));
     _link={uid:u.uid,ids:new Set(ses.docs.map(d=>d.data().id)),n:mine.length};
     if(local&&empty) showGate('move');
     else if(local) showGate('replace');
@@ -2225,11 +2236,36 @@ async function _linkDevice(u){
   }catch(e){ showGate('error',_errTxt(e)); }
   finally{ _linking=false; }
 }
+// v113: versions before v109 came with example data of the app's owner (fixed ids and dates). It never belongs in another account.
+const _isSeedSess=x=>/^(s([1-9]|1[01])|hol[12])$/.test(x&&x.id||''), _SEED_BW=['2026-03-28','2026-04-11','2026-04-18','2026-04-25'];
+const _hasSeedBw=l=>_SEED_BW.every(d=>(l||[]).some(e=>e&&e.date===d));
+const _seedProg=(p,sched,ss)=>/^(prog_ab_v1|prog_8day)$/.test(p&&p.id||'')&&!(sched||[]).some(e=>e.programId===p.id)&&!ss.some(x=>!_isSeedSess(x)&&(p.plan||{})[x.dayType]&&x.dayType!=='REST');
+function _cleanMeta(m,ss){ // settings of a new member, without the example data
+  const seeded=ss.some(_isSeedSess)||_hasSeedBw(m.bwLog); if(!seeded) return m;
+  const o={...m}; if(_hasSeedBw(o.bwLog)) o.bwLog=o.bwLog.filter(e=>!_SEED_BW.includes(e.date));
+  o.programs=(o.programs||[]).filter(p=>!_seedProg(p,o.programSchedule,ss));
+  const gn=((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0]; if(!(o.profile&&gn&&o.profile.name===gn)) o.profile={goal:'Hypertrophy',name:((AUTH_USER&&AUTH_USER.displayName)||'').split(' ')[0],...(o.profile&&o.profile.place?{place:o.profile.place,homeGear:o.profile.homeGear}:{})};
+  return o;
+}
+let _okS=false,_okM=false;
+function _cleanAccount(){
+  if(!OWNER||_access!=='member'||!_okS||!_okM||!_srvLive||!_maySync()) return;
+  const seeds=US.filter(_isSeedSess), m={bwLog:BW_LOG,programs:PROGRAMS,programSchedule:PROGRAM_SCHEDULE,profile:PROFILE};
+  if(!seeds.length&&!_hasSeedBw(BW_LOG)) return;
+  const c=_cleanMeta(m,US);
+  US=US.filter(x=>!_isSeedSess(x)); _saveUS(); _clearPrCache();
+  seeds.forEach(x=>{ _markSess(x.id,'del'); _pushSess(x.id); });
+  BW_LOG=c.bwLog; PROGRAMS=c.programs; PROFILE=c.profile;
+  if(!PROGRAMS.length) _starterPrograms();
+  localStorage.setItem('tr-bw-v1',JSON.stringify(BW_LOG)); localStorage.setItem('tr-programs-v1',JSON.stringify(PROGRAMS)); localStorage.setItem('tr-profile-v1',JSON.stringify(PROFILE));
+  metaPush(['bwLog','programs','profile']); _lsSet('tr-sess-orphans-v1',_orphans().filter(x=>!_isSeedSess(x)));
+  _syncIdle(); refreshActiveView();
+}
 function _wipeLocal(){ _SWITCH_WIPE.concat(['tr-ping-v1']).forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} }); }
 // Load the account's own data on this phone. Workouts that exist only here are set aside under "Recover workouts".
 function _useAccount(){
   if(!_link) return;
-  const keep=OWNER||!trainerId()?[]:US.concat(_orphans()).filter(x=>!_link.ids.has(x.id));
+  const keep=OWNER||!trainerId()||_link.fresh?[]:US.concat(_orphans()).filter(x=>!_link.ids.has(x.id)&&(_access==='admin'||!_isSeedSess(x)));
   const old=trainerId();
   _stopSync(); _wipeLocal();
   try{
@@ -2258,8 +2294,9 @@ async function moveToAccount(){
     if(!fromSrv) US.forEach(x=>sess.set(x.id,x));
     else US.forEach(x=>{ if(sd[x.id]&&sd[x.id].op==='set') sess.set(x.id,x); });
     Object.keys(sd).forEach(id=>{ if(sd[id].op==='del') sess.delete(id); });
-    const out={};
+    let out={};
     Object.keys(META_GET).forEach(k=>{ const v=(!(k in meta)||md[k])?META_GET[k]():meta[k]; out[k]=v==null?null:_fsClean(JSON.parse(JSON.stringify(v))); });
+    if(_access!=='admin'){ out=_cleanMeta(out,[...sess.values()]); [...sess.values()].filter(_isSeedSess).forEach(x=>sess.delete(x.id)); }
     const list=[...sess.values()];
     for(let i=0;i<list.length;i+=200){
       const bt=db.batch(); list.slice(i,i+200).forEach(x=>bt.set(db.doc(b+'/sessions/'+x.id),JSON.parse(JSON.stringify(x)))); await bt.commit();
@@ -2326,7 +2363,7 @@ function showGate(mode,info){
     offline:()=>h('No connection')+p('You need internet the first time you use Rifter on this phone.')+main('Try again','location.reload()'),
     waiting:()=>h('Waiting for approval')+p('Your account is created. The owner of the app has to approve it first. This screen opens by itself as soon as that is done.')+out+who,
     blocked:()=>h('No access')+p('Access for this account has been stopped. Contact the owner of the app if you think this is a mistake.')+out+who,
-    move:()=>h('Move your data to your account')+p(`This phone has <b style="color:var(--text)">${w(US.length)}</b>, your programs, records and weigh-ins. They are copied to your account and checked before anything changes on this phone.`)+main('Move my data','moveToAccount()')+out+who,
+    move:()=>h('Is this your data?')+p(`This phone has <b style="color:var(--text)">${w(_access==='admin'?US.length:US.filter(x=>!_isSeedSess(x)).length)}</b>${(l=>l?`, the last one on ${_fmtLong(l)}`:'')(US.map(x=>x.date).sort().pop())}, with programs, records and weigh-ins. They are copied to your account and checked before anything changes on this phone.`)+main('Yes, move it to my account','moveToAccount()')+ghost('No, start empty','_link.fresh=true;_useAccount()')+out+who,
     moving:()=>h('Moving your data…')+p('Keep the app open. This takes a few seconds.'),
     moved:()=>h('Done ✓')+p(`<b style="color:var(--text)">${w(_link?_link.n:0)}</b> and all your settings are in your account, and the copy was checked.`)+main('Open Rifter','location.reload()')+who,
     replace:()=>h('Use your account on this phone')+p(`Your account has <b style="color:var(--text)">${w(_link?_link.n:0)}</b>. This phone will show those from now on. Workouts that exist only on this phone are kept under Profile → Recover workouts.`)+main('Continue','_useAccount()')+out+who,
@@ -2430,6 +2467,7 @@ function startListeners() {
     try{ migrateSessionNames(); migrateBuiltinNames(); }catch(e){ console.error('name migration',e); }
     _clearPrCache();
     Object.keys(_sessDirty()).forEach(_pushSess);
+    _okS=true; try{ _cleanAccount(); }catch(e){ console.error('clean',e); }
     _syncIdle();refreshActiveView();_pingActivity();
   },err=>{ _srvLive=false; _lastSyncErr=String(err&&(err.code||err.message)||err); _syncIdle(); _listenAgain(); });
   unsubM=db.doc(_metaPath(tid)).onSnapshot({includeMetadataChanges:true},snap=>{
@@ -2472,6 +2510,7 @@ function startListeners() {
     if(take('exNames')&&md.exNames){ const nx=_exNamesClean(md.exNames); if(JSON.stringify(nx)!==JSON.stringify(EX_NAMES)){ EX_NAMES=nx; _exNCh=true; } localStorage.setItem('tr-exnames-v1',JSON.stringify(EX_NAMES)); }
     try{ migrateMetaNames(); if(_exNCh){ _exVer++; migrateSessionNames(); migrateBuiltinNames(); migrateActiveWorkoutNames(); } }catch(e){ console.error('name migration',e); }
     try{ _ensure8Day(); }catch(e){ console.error('8-day program',e); }
+    _okM=true; try{ _cleanAccount(); }catch(e){ console.error('clean',e); }
     // Settings changed on this phone while offline: send them now
     const d2=_metaDirty();
     const resend=Object.keys(d2).filter(k=>META_GET[k]&&_metaInflight[k]!==d2[k]);
@@ -3502,7 +3541,7 @@ function noBlockHtml(today){
   let done='';
   if(lp&&le.endDate&&le.endDate<=today){
     const n=all().filter(x=>x.dayType!=='REST'&&x.date>=le.startDate&&x.date<le.endDate).length;
-    if(n) done=`<div class="v4hero-info">✓ ${_esc(lp.name)} finished: <b style="color:var(--text)">${n} workout${n!==1?'s':''}</b> from ${_fmtShort(le.startDate)} to ${_fmtShort(_addDays(le.endDate,-1))}.</div>`;
+    if(n) done=`<div class="v4hero-info">✓ ${_esc(lp.name)} finished: <b style="color:var(--text)">${n} workout${n!==1?'s':''}</b> from ${_fmtShort(le.startDate)} to ${_fmtShort(_addDays(le.endDate,-1))}.<div><button class="log-older-btn" style="margin:10px 0 0" onclick="openBlockReport('${_jsq(le.id)}')">See your block report ›</button></div></div>`;
   }
   const list=PROGRAMS.filter(p=>p&&!p.deleted).map(p=>({p,d:_progLastDone(p),rest:!(p.cyclePattern||[]).some(t=>t&&t!=='REST')}))
     .sort((a,b)=>(a.rest-b.rest)||b.d.localeCompare(a.d));
@@ -4458,10 +4497,58 @@ function restFor(name){
   return /squat|deadlift|bench|overhead press|incline press|leg press|row|pull-?up|chin-?up|dips?\b|lunge|hip thrust/i.test(name)?150:90;
 }
 function _fmtRest(sec){ sec=Math.max(0,Math.ceil(sec)); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); }
+// ── REST ALERT WITH THE SCREEN LOCKED (v113) ──────────────────────────────
+// A locked phone puts web pages to sleep, but not one that plays sound. So during the rest a silent track plays,
+// with the beeps at the end of it. Opt-in per phone, because it can pause music from another app.
+let _ra=null; // {el,url}
+const _raOn=()=>{ try{ return localStorage.getItem('tr-rest-lock')==='1'; }catch(e){ return false; } };
+function _raWav(sec){
+  const sr=8000, tail=1.6, n=Math.round((sec+tail)*sr), b=new ArrayBuffer(44+n*2), v=new DataView(b), t=(o,x)=>{ for(let i=0;i<x.length;i++) v.setUint8(o+i,x.charCodeAt(i)); };
+  t(0,'RIFF'); v.setUint32(4,36+n*2,true); t(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,sr,true); v.setUint32(28,sr*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); t(36,'data'); v.setUint32(40,n*2,true);
+  const a=new Int16Array(b,44), s0=Math.round(sec*sr);
+  for(let i=0;i<s0;i++) a[i]=i&1?1:-1; // far too soft to hear
+  for(let k=0;k<3;k++) for(let i=0,L=Math.round(.28*sr),o=s0+Math.round(k*.45*sr);i<L&&o+i<n;i++) a[o+i]=Math.sin(2*Math.PI*(k===2?1175:880)*i/sr)*Math.min(1,i/80,(L-i)/80)*24000;
+  return new Blob([b],{type:'audio/wav'});
+}
+function _raStop(){ if(!_ra) return; const r=_ra; _ra=null; try{ r.el.pause(); r.el.removeAttribute('src'); r.el.load(); URL.revokeObjectURL(r.url); }catch(e){} try{ if(navigator.mediaSession){ navigator.mediaSession.metadata=null; navigator.mediaSession.playbackState='none'; } }catch(e){} }
+function _raStart(sec,what,force){
+  _raStop(); if(!(force||_raOn())||!(sec>0)) return;
+  try{
+    const url=URL.createObjectURL(_raWav(Math.min(600,sec))), el=new Audio(url), me={el,url}; _ra=me;
+    el.onended=()=>{ if(_ra===me) _raStop(); _raNote(what); };
+    const pl=el.play(); if(pl&&pl.catch) pl.catch(()=>{ if(_ra===me) _raStop(); });
+    if(navigator.mediaSession&&window.MediaMetadata){ navigator.mediaSession.metadata=new MediaMetadata({title:'Rest · '+_fmtRest(sec),artist:what||'Rifter',album:'Rifter'}); ['pause','stop'].forEach(a=>{ try{ navigator.mediaSession.setActionHandler(a,()=>{ if(_restEnd) skipRest(); else _raStop(); }); }catch(e){} }); }
+  }catch(e){ _raStop(); }
+}
+function _raNote(what){ // message with vibration, only while the app is not on screen
+  try{ if(document.visibilityState==='visible'||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker) return;
+    navigator.serviceWorker.getRegistration().then(r=>r&&r.showNotification('Rest is over',{body:what?'Next set: '+what:'Time for your next set',tag:'rifter-rest',renotify:true,vibrate:[300,150,300,150,300],icon:'rifter-192.png',data:'rest'})).catch(()=>{});
+  }catch(e){}
+}
+function _raClear(){ try{ navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(r=>r&&r.getNotifications({tag:'rifter-rest'}).then(l=>l.forEach(n=>n.close()))).catch(()=>{}); }catch(e){} }
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') _raClear(); });
+function openRestAlert(){
+  const on=_raOn(), np='Notification' in window?Notification.permission:'denied';
+  document.getElementById('add-day-inner').innerHTML=`<div style="font-size:20px;font-weight:700;margin-bottom:10px">Rest alert when locked</div>
+    <div style="font-size:14px;color:var(--text2);line-height:1.55;margin-bottom:16px">Three beeps${np==='granted'?' and a vibration':''} when your rest is over, also with the screen off. While you rest, the phone shows Rifter as if it plays music. It can pause music from another app.</div>
+    <button class="v4btn ${on?'ghost':'primary'}" onclick="setRestAlert(${!on})">${on?'Switch off':'Switch on'}</button>
+    ${on?`<button class="v4btn ghost" style="margin-top:10px" onclick="testRestAlert()">Test: lock your phone, it beeps after 15 seconds</button>`:''}
+    ${on&&np==='denied'?`<div style="font-size:12px;color:var(--amber);line-height:1.5;margin-top:12px">Notifications are blocked for this app, so you only get the beeps. You can allow them in your phone's settings.</div>`:''}
+    <div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:12px">The beeps use the media volume, so turn that up. This setting is for this phone only.</div>`;
+  document.getElementById('add-day-sheet').classList.add('open');
+}
+function setRestAlert(on){
+  try{ localStorage.setItem('tr-rest-lock',on?'1':'0'); }catch(e){}
+  if(!on){ _raStop(); openRestAlert(); renderProfile(); return; }
+  const done=()=>{ openRestAlert(); renderProfile(); };
+  try{ if('Notification' in window&&Notification.permission==='default') Notification.requestPermission().then(done,done); else done(); }catch(e){ done(); }
+}
+function testRestAlert(){ _raStart(15,'test',true); _toast('Lock your phone now. Beeps in 15 seconds.'); }
 function startRest(secs, exName) {
   clearInterval(restInterval);
   _restEx=exName||null; _restTotal=secs; _restEnd=Date.now()+secs*1000;
   if(activeWorkout){ activeWorkout._rest={end:_restEnd,ex:_restEx,total:_restTotal}; persistWorkout(); }
+  _raStart(secs,_restEx?_shortName(_restEx):'');
   _restShow();
 }
 function _restShow(){
@@ -4476,10 +4563,11 @@ function _restShow(){
   tick(); restInterval=setInterval(tick,250);
 }
 function _restDone(){
-  const late=Date.now()-_restEnd;
-  skipRest();
+  const late=Date.now()-_restEnd, track=!!_ra;
+  skipRest(true); // the beeps of the silent track may finish
   if(late>=4000&&late<30*60000&&activeWorkout){ try{ _toast(`Rest finished ${late<90000?Math.round(late/1000)+' s':Math.round(late/60000)+' min'} ago`); if(navigator.vibrate) navigator.vibrate(150); }catch(e){} }
-  if(late<4000){ // only signal when the rest ends now, not when reopening the app much later
+  if(late<4000&&track){ try{ if(navigator.vibrate) navigator.vibrate([220,120,220]); }catch(e){} }
+  else if(late<4000){ // only signal when the rest ends now, not when reopening the app much later
     try{ if(navigator.vibrate) navigator.vibrate([220,120,220]); }catch(e){}
     try{
       const AC=window.AudioContext||window.webkitAudioContext; if(AC){ const ac=new AC(), o=ac.createOscillator(), g=ac.createGain();
@@ -4487,7 +4575,7 @@ function _restDone(){
     }catch(e){}
   }
 }
-function skipRest(){clearInterval(restInterval);_restEnd=0;document.getElementById('rest-toast').classList.remove('show');if(activeWorkout&&activeWorkout._rest){delete activeWorkout._rest;persistWorkout();}}
+function skipRest(keepTrack){if(keepTrack!==true)_raStop();clearInterval(restInterval);_restEnd=0;document.getElementById('rest-toast').classList.remove('show');if(activeWorkout&&activeWorkout._rest){delete activeWorkout._rest;persistWorkout();}}
 function adjustRest(delta){
   if(!_restEnd) return;
   const left=Math.max(5,(_restEnd-Date.now())/1000+delta);
@@ -4496,6 +4584,7 @@ function adjustRest(delta){
   // Remember the new rest time for this exercise
   if(_restEx){ ensureInLibrary(_restEx); const le=EX_LIBRARY.find(e=>e.name===_restEx); if(le){ le.rest=_restTotal; saveLibrary(); } }
   if(activeWorkout){ activeWorkout._rest={end:_restEnd,ex:_restEx,total:_restTotal}; persistWorkout(); }
+  _raStart(left,_restEx?_shortName(_restEx):'');
   document.getElementById('rest-cnt').textContent=_fmtRest(left);
 }
 
@@ -5441,6 +5530,7 @@ function showDetail(id) {
       ${prev?`<div style="font-size:11px;color:${cmp};margin-top:6px;font-family:var(--fm)">last time (${_fmtShort(prev.date)}): ${_esc(prev.txt)}</div>`:''}
     </div>`;
   });
+  html+=`<button class="v4btn ghost" style="margin-top:6px" onclick="copyText(_sessText('${_jsq(s.id)}'))">Copy workout as text</button>`;
   document.getElementById('detail-inner').innerHTML=html;
   document.getElementById('detail-sheet').classList.add('open');
 }
@@ -5480,7 +5570,9 @@ function _jsq(s){return _esc(String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")
 
 // ── PERFORMANCE ENGINE (one scoring rule for PRs everywhere) ─────────────────
 // load lifts: estimated 1RM (Epley) · bodyweight lifts: bodyweight + added kg, then 1RM · timed: seconds
-function latestBodyweight(){ return (BW_LOG&&BW_LOG.length)?BW_LOG[BW_LOG.length-1].w:((PROFILE&&PROFILE.weight)||0); }
+// v112: a line in the body log has a weight, a waist size, or both
+const _bwList=()=>(BW_LOG||[]).filter(e=>e&&+e.w>0), _waistList=()=>(BW_LOG||[]).filter(e=>e&&+e.waist>0);
+function latestBodyweight(){ const l=_bwList(); return l.length?l[l.length-1].w:((PROFILE&&PROFILE.weight)||0); }
 function exKind(name){
   if(isTimeBased(name)) return 'time';
   if(/\(Bodyweight/.test(name)) return 'bw';
@@ -6167,7 +6259,7 @@ function _tool(n){ return n.match(/\(([^)]+)\)\s*$/)?.[1]||''; }
 
 // ── LOG v2: weekly timeline, newest first ───────────────────────────────────
 let _logFilter='all', _logWeeks=6;
-const APP_VERSION='v111';
+const APP_VERSION='v113';
 
 // Shared missed-day logic (Progress → Block and Log use the same list)
 // Past training days with nothing logged; a workout on a rest day makes up the oldest open miss.
@@ -6318,6 +6410,77 @@ function renderProgress(){
   else renderBodyTab();
 }
 
+// ── BLOCK REPORT (v112) ────────────────────────────────────────────────────
+function _blockData(entryId){
+  const e=PROGRAM_SCHEDULE.find(x=>x.id===entryId), p=e&&PROGRAMS.find(x=>x.id===e.programId); if(!p) return null;
+  const today=todayStr(), last=e.endDate?_addDays(e.endDate,-1):today, end=last<today?last:today, running=last>=today, start=e.startDate;
+  const ss=all().filter(x=>x.dayType!=='REST'&&x.date>=start&&x.date<=end);
+  const wk=[], cur=_mondayOf(today); for(let w=_mondayOf(start); w<=_mondayOf(end); w=_addDays(w,7)){ const t=_weekTarget(w), n=ss.filter(x=>x.date>=w&&x.date<=_addDays(w,6)).length; if(t&&(w<cur||n>=t)) wk.push({n,t,ok:n>=t}); }
+  const days=Math.max(1,Math.round((new Date(end+'T12:00:00')-new Date(start+'T12:00:00'))/864e5)+1);
+  const names=[...new Set([..._progExercises(p).flatMap(g=>g.ex),...ss.flatMap(x=>x.exercises.map(q=>q.name))])];
+  const lifts=names.map(n=>{ const h=exSessions(n).filter(x=>x.date>=start&&x.date<=end); if(h.length<2) return null; const a=h[0], b=h.slice(1).reduce((m,x)=>x.score>m.score?x:m); if(!(a.score>0)) return null; return {n,kind:a.kind,a,b,c:h.length,pct:Math.round((b.score/a.score-1)*100)}; }).filter(Boolean).sort((x,y)=>y.pct-x.pct);
+  const prs=[...new Set(allRecentPRs(start).filter(x=>x.date<=end).map(x=>x.name))];
+  const mins=ss.filter(x=>x.duration).map(x=>x.duration/60), avgMin=mins.length?Math.round(mins.reduce((a,b)=>a+b,0)/mins.length):0;
+  const bm=bmFromList(ss.flatMap(x=>x.exercises.map(q=>[q.name,_workSets(q.sets).length])),7/Math.max(7,days));
+  const low=BM_KEYS.filter(k=>bm.sets[k]<bmTgt(k)[0]).sort((a,b)=>bm.sets[a]/bmTgt(a)[0]-bm.sets[b]/bmTgt(b)[0]).slice(0,3);
+  const body=(L,k)=>{ const i=L.filter(x=>x.date>=_addDays(start,-10)&&x.date<=end); if(i.length<2) return null; const a=_near(i,start), b=i[i.length-1]; return a===b?null:{a:a[k],b:b[k]}; };
+  const perWk=ss.length/Math.max(1,days/7);
+  const D={e,p,start,end,last,running,ss,wk,days,lifts,prs,avgMin,bm,low,perWk,vol:ss.reduce((a,x)=>a+calcVolume(x),0),w:body(_bwList(),'w'),c:body(_waistList(),'waist')};
+  D.next=_blockAdvice(D); return D;
+}
+function _blockAdvice(D){
+  const out=[], okW=D.wk.filter(x=>x.ok).length, goal=_progGoal(D.p);
+  if(D.wk.length>=2){
+    const r=okW/D.wk.length;
+    if(r<.5&&Math.round(D.perWk)<goal) out.push(`You trained ${D.perWk.toFixed(1)} times per week, your goal was ${goal}. A plan with ${Math.max(1,Math.round(D.perWk))} workouts per week fits you better than one you often don't finish.`);
+    else if(r>=.8) out.push(`Your goal of ${goal} workouts per week works well. Keep it.`);
+  }
+  const flat=D.lifts.filter(x=>x.pct<=0&&x.c>=3).slice(0,3);
+  if(flat.length) out.push(`No progress in ${flat.map(x=>_shortName(x.n)).join(', ')}: use another rep range or swap ${flat.length>1?'them':'it'} in the next block.`);
+  if(D.low.length&&D.ss.length>=4) out.push(`Fewest sets compared with the target: ${D.low.map(k=>BM_M[k].toLowerCase()).join(', ')}. Add 2 to 4 sets per week for one or two of these.`);
+  if(D.days>=42&&!(D.p.phases||[]).some(f=>f.type==='deload'&&f.end>=_addDays(D.last,-13)&&f.start<=D.last)) out.push('Start the next block with an easy week: same weights, 2 sets per exercise.');
+  if(!D.c) out.push('Measure your waist at the start and end of a block, so you can see more than your weight.');
+  return out;
+}
+let _repAll=false;
+const _liftChg=x=>`${setText(x.kind,x.a.best)} → ${setText(x.kind,x.b.best)}`;
+function openBlockReport(id){ _repAll=false; _renderReport(id); document.getElementById('add-day-sheet').classList.add('open'); }
+function _renderReport(id){
+  const D=_blockData(id); if(!D) return; const okW=D.wk.filter(x=>x.ok).length;
+  const tile=(v,l,c)=>`<div class="pg-tile"><div class="v" style="font-size:16px${c?';color:'+c:''}">${v}</div><div class="eyebrow">${l}</div></div>`, sec=t=>`<div class="eyebrow" style="margin:18px 0 6px">${t}</div>`;
+  const L=_repAll?D.lifts:D.lifts.slice(0,6);
+  document.getElementById('add-day-inner').innerHTML=`
+    <div class="eyebrow" style="color:${_kpiColor(D.p.color)}">${D.running?'Block report so far':'Block report'}</div>
+    <div style="font-size:20px;font-weight:700;margin-top:4px">${_esc((D.p.emoji||'')+' '+D.p.name)}</div>
+    <div style="font-size:12px;color:var(--text3);margin:3px 0 12px">${_fmtShort(D.start)} – ${_fmtShort(D.end)}</div>
+    ${!D.ss.length?`<div style="font-size:13px;color:var(--text2);padding:10px 0 20px">No workouts were logged in this block.</div>`:`
+    <div class="pg-tiles" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0">${tile(D.ss.length+` <span style="font-size:12px;color:var(--text3)">· ${D.perWk.toFixed(1)} per week</span>`,'Workouts')}${tile(D.wk.length?`${okW}<span style="font-size:12px;color:var(--text3)">/${D.wk.length}</span>`:'—','Weeks on goal')}${tile(D.prs.length?'★ '+D.prs.length:'—','Lifts with a record','var(--amber)')}${tile(D.avgMin?D.avgMin+' min':'—','Average time')}</div>
+    ${sec('First workout → best after that')}
+    ${L.length?`<div class="pg-rows">${L.map(x=>`<div class="pg-row" onclick="closeAddDaySheet();openLift('${_jsq(x.n)}')"><div style="min-width:0"><div class="pg-n">${_esc(_shortName(x.n))} <span class="pg-tool">${_esc(_tool(x.n))}</span></div><div class="pg-s">${_esc(_liftChg(x))}</div></div><div class="pg-v" style="color:${x.pct>0?'var(--green)':x.pct<0?'var(--red)':'var(--text3)'}">${x.pct>0?'+':''}${x.pct}%</div></div>`).join('')}</div>`:`<div style="font-size:12px;color:var(--text3)">Each lift needs at least 2 workouts in this block.</div>`}
+    ${D.lifts.length>6?`<button class="log-older-btn" style="width:100%;margin:8px 0 0;box-sizing:border-box" onclick="_repAll=!_repAll;_renderReport('${_jsq(id)}')">${_repAll?'Show less ▴':`Show all ${D.lifts.length} lifts ▾`}</button>`:''}
+    <div style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.45">% = change in estimated strength (weight and reps together).</div>
+    ${D.w||D.c?sec('Body')+`<div style="font-size:14px;color:var(--text2);line-height:1.6">${D.w?`Weight ${D.w.a} → <b style="color:var(--text)">${D.w.b} kg</b> (${_delta(D.w.b-D.w.a,'kg')})`:''}${D.w&&D.c?'<br>':''}${D.c?`Waist ${D.c.a} → <b style="color:var(--text)">${D.c.b} cm</b> (${_delta(D.c.b-D.c.a,'cm')})`:''}</div>`:''}
+    ${D.next.length?sec('For your next block')+D.next.map(t=>`<div style="display:flex;gap:9px;font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:8px"><span style="color:var(--accent)">›</span><span>${_esc(t)}</span></div>`).join(''):''}
+    <button class="v4btn ghost" style="margin-top:14px" onclick="copyText(_reportText('${_jsq(id)}'))">Copy report as text</button>`}
+    ${D.running?'':`<button class="v4btn primary" style="margin-top:8px" onclick="closeAddDaySheet();openProgramsOverlay()">Choose a program</button>`}`;
+}
+function _reportText(id){
+  const D=_blockData(id); if(!D) return '';
+  return [`${D.p.name} · ${_fmtShort(D.start)} – ${_fmtShort(D.end)}${D.running?' (so far)':''}`,`${D.ss.length} workouts (${D.perWk.toFixed(1)} per week), ${D.wk.filter(x=>x.ok).length} of ${D.wk.length} weeks on goal${D.avgMin?`, ${D.avgMin} min on average`:''}`,'',
+    'First workout → best after that:',...D.lifts.map(x=>`- ${x.n}: ${_liftChg(x)} (${x.pct>0?'+':''}${x.pct}%)`),'',
+    ...(D.w?[`Weight: ${D.w.a} → ${D.w.b} kg`]:[]),...(D.c?[`Waist: ${D.c.a} → ${D.c.b} cm`]:[]),...(D.low.length?[`Fewest sets: ${D.low.map(k=>BM_M[k]+' '+bmFmt(D.bm.sets[k])+'/week').join(', ')}`]:[])].join('\n').trim();
+}
+function _sessText(id){
+  const x=all().find(q=>q.id===id); if(!x) return '';
+  return [`${DAY_FULL_NAMES[x.dayType]||x.dayType} · ${_fmtLong(x.date)}${_niceLabel(x)?' · '+_niceLabel(x):''}`,[x.duration?Math.round(x.duration/60)+' min':'',x.feedback?.difficulty||''].filter(Boolean).join(' · '),
+    ...x.exercises.map(e=>{ const k=exKind(e.name), h=exSessions(e.name), i=h.findIndex(q=>q.id===x.id), p=i>0?h[i-1]:null; return `- ${e.name}: ${e.sets.map(st=>(_isWu(st,e.sets)?'(warm-up) ':'')+setText(k,st)).join(', ')}${p?` | last time ${_fmtShort(p.date)}: ${p.txt}`:''}${e.note?` | note: ${e.note}`:''}`; }),
+    x.feedback?.comment?'Comment: '+x.feedback.comment:'',x.notes?'Notes: '+x.notes:''].filter(Boolean).join('\n');
+}
+function copyText(t){
+  const no=()=>prompt('Copy this text:',t);
+  try{ navigator.clipboard.writeText(t).then(()=>_toast('Copied. You can paste it anywhere.')).catch(no); }catch(e){ no(); }
+}
+function _pastBlocks(){ const t=todayStr(); return PROGRAM_SCHEDULE.filter(e=>e.endDate&&e.endDate<=t&&e.endDate>e.startDate&&PROGRAMS.some(p=>p.id===e.programId)).map(e=>({e,p:PROGRAMS.find(p=>p.id===e.programId),n:all().filter(x=>x.dayType!=='REST'&&x.date>=e.startDate&&x.date<e.endDate).length})).filter(x=>x.n).sort((a,b)=>b.e.startDate.localeCompare(a.e.startDate)); }
 function renderBlockTab(){
   const el=document.getElementById('pg-block'); if(!el) return;
   const today=todayStr(), b=activeBlock(today);
@@ -6375,6 +6538,7 @@ function renderBlockTab(){
         <div class="pg-tile"><div class="v" style="color:var(--accent)">${_esc(nextLbl)}</div><div class="eyebrow">Next ${nextWhen}</div></div>
       </div>
       <div style="font-size:11px;color:var(--text3);margin-top:9px">${done} workout${done!==1?'s':''} in this block · goal ${_progGoal(prog)} per week</div>
+      ${done>=2?`<button class="log-older-btn" style="width:100%;margin:10px 0 0;box-sizing:border-box" onclick="openBlockReport('${_jsq(entry.id)}')">Block report so far ›</button>`:''}
     </div>`;
 
     // Ready to add weight + stalled
@@ -6425,6 +6589,7 @@ function renderBlockTab(){
       <div class="pg-v" style="color:var(--amber)">${p.kind==='load'?'~'+Math.round(p.score)+' kg':'★'}</div></div>`).join('')}</div>`
       :`<div style="font-size:12px;color:var(--text3);margin-top:8px">No PRs in this ${b?'block':'period'} yet. More reps at the same weight counts too.</div>`}
   </div>`;
+  { const pb=_pastBlocks(); if(pb.length) html+=`<div class="pg-card"><div class="eyebrow">Past blocks</div><div class="pg-rows">${pb.map(({e,p,n})=>`<div class="pg-row" onclick="openBlockReport('${_jsq(e.id)}')"><div style="min-width:0"><div class="pg-n">${_esc(p.name)}</div><div class="pg-s">${_fmtShort(e.startDate)} – ${_fmtShort(_addDays(e.endDate,-1))} · ${n} workout${n!==1?'s':''}</div></div><div class="pg-v" style="color:var(--text3)">Report ›</div></div>`).join('')}</div></div>`; }
   el.innerHTML=html;
 }
 
@@ -6514,39 +6679,72 @@ function renderProgressFor(name){
     options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.parsed.y+unit+' · '+h[c.dataIndex].txt}}},scales:{y:{ticks:{color:'#666',font:{size:10}},grid:{color:'#222'},border:{display:false}},x:{ticks:{color:'#666',font:{size:9},maxRotation:0,autoSkip:true,maxTicksLimit:6},grid:{display:false},border:{display:false}}}}});
 }
 
-function renderBodyTab(){ renderBwChart(); }
+function renderBodyTab(){ renderBwChart(); renderWaist(); }
+function _delta(v,u){ v=+v.toFixed(1); return (v>0?'+':'')+v+' '+u; }
+function renderWaist(){
+  const el=document.getElementById('waist-card'); if(!el) return;
+  const c=_waistList(), last=c[c.length-1], first=c[0];
+  let h=`<div class="eyebrow">Waist</div>`;
+  if(!c.length) h+=`<div style="font-size:13px;color:var(--text3);line-height:1.5;margin-top:8px">Not measured yet. Weight alone can't show whether you gain muscle or fat; together with your waist you get a better idea.</div>`;
+  else{
+    h+=`<div style="font-size:13px;color:var(--text2);margin-top:10px"><span style="font-family:var(--fm);font-size:20px;color:var(--text);font-weight:600">${last.waist} cm</span>${c.length>1?`  ·  ${_delta(last.waist-first.waist,'cm')} since ${_fmtShort(first.date)}`:`  ·  first measurement ${_fmtShort(first.date)}`}</div>`;
+    const t=_bodyRead(first.date,last.date); if(t) h+=`<div style="font-size:12px;color:var(--text2);line-height:1.5;margin-top:8px">${t}</div>`;
+    if(c.length>1) h+=`<div class="pg-rows" style="margin-top:8px">${c.slice(-5).reverse().map(e=>`<div class="pg-row" style="cursor:default"><div class="pg-n" style="font-size:13px">${_fmtLong(e.date)}</div><div class="pg-v">${e.waist} cm</div></div>`).join('')}</div>`;
+  }
+  el.innerHTML=h;
+}
+// Value on (or closest to) a day
+function _near(list,ds){ const t=x=>Math.abs(new Date(x.date+'T12:00:00')-new Date(ds+'T12:00:00')); return list.length?list.reduce((a,b)=>t(b)<t(a)?b:a):null; }
+function _bodyRead(from,to){
+  const c=_waistList(), w=_bwList(), a=_near(c,from), b=_near(c,to), x=_near(w,from), y=_near(w,to);
+  if(!a||!b||!x||!y||a===b||x===y||(new Date(b.date)-new Date(a.date))/864e5<14) return '';
+  const dc=b.waist-a.waist, dw=y.w-x.w;
+  if(dw>=.5&&dc<=.5) return 'Weight up while your waist stayed the same or got smaller: usually a good sign for muscle.';
+  if(dw>=.5&&dc>=2) return 'Weight and waist both went up: part of the gain is probably fat.';
+  if(dw<=-.5&&dc<=-1) return 'Weight and waist both went down: you are getting leaner.';
+  return 'Small changes. A waist can differ 1 to 2 cm from day to day, so look at the trend.';
+}
 
 // ── BODYWEIGHT ─────────────────────────────────────────────────────────────
 let bwChart=null;
 
+function _bwFill(){
+  const d=document.getElementById('bw-date-input').value||todayStr(), e=BW_LOG.find(x=>x.date===d), w=_bwList(), c=_waistList();
+  const a=document.getElementById('bw-input'), b=document.getElementById('waist-input');
+  a.value=e&&e.w?e.w:''; b.value=e&&e.waist?e.waist:'';
+  a.placeholder=w.length?'last: '+w[w.length-1].w:'e.g. 82.5'; b.placeholder=c.length?'last: '+c[c.length-1].waist:'e.g. 88';
+}
 function openBwLog() {
-  const last=BW_LOG[BW_LOG.length-1];
   document.getElementById('bw-date-input').value=todayStr();
-  document.getElementById('bw-input').value=last?last.w:'';
+  _bwFill();
   document.getElementById('bw-modal').classList.add('open');
   setTimeout(()=>document.getElementById('bw-input').focus(),100);
 }
 function closeBwLog(){document.getElementById('bw-modal').classList.remove('open');}
 
 async function saveBwLog() {
-  const w=parseFloat(String(document.getElementById('bw-input').value).replace(',','.'));
-  const date=document.getElementById('bw-date-input').value||todayStr();
-  if(!w||w<30||w>300)return;
-  BW_LOG=BW_LOG.filter(e=>e.date!==date);
-  BW_LOG.push({date,w});
+  const num=id=>{ const t=String(document.getElementById(id).value).trim().replace(',','.'); return t===''?0:parseFloat(t); };
+  const w=num('bw-input'), c=num('waist-input'), date=document.getElementById('bw-date-input').value||todayStr();
+  if(!w&&!c&&w===0&&c===0){ alert('Fill in your weight, your waist, or both.'); return; }
+  if(w!==0&&!(w>=30&&w<=300)){ alert('Weight must be between 30 and 300 kg.'); return; }
+  if(c!==0&&!(c>=40&&c<=200)){ alert('Waist must be between 40 and 200 cm.'); return; }
+  const e={date}; if(w) e.w=w; if(c) e.waist=c;
+  BW_LOG=BW_LOG.filter(x=>x.date!==date);
+  BW_LOG.push(e);
   BW_LOG.sort((a,b)=>a.date.localeCompare(b.date));
   localStorage.setItem('tr-bw-v1',JSON.stringify(BW_LOG));
   metaPush(['bwLog']);
   closeBwLog();
-  renderBwChart();
+  renderBodyTab();
 }
 
 function renderBwChart() {
+  const L=_bwList();
   const empty=document.getElementById('bw-empty');
   const cvs=document.getElementById('bw-cvs');
   const latEl=document.getElementById('bw-latest');
   if(!cvs)return;
-  if(!BW_LOG.length){
+  if(!L.length){
     if(empty)empty.style.display='';
     cvs.style.display='none';
     if(latEl)latEl.textContent='';
@@ -6554,22 +6752,22 @@ function renderBwChart() {
   }
   if(empty)empty.style.display='none';
   cvs.style.display='';
-  if(typeof Chart==='undefined'){ const l=BW_LOG[BW_LOG.length-1]; if(latEl)latEl.textContent=l.w+' kg (chart unavailable offline)'; return; }
-  const last=BW_LOG[BW_LOG.length-1];
-  const first=BW_LOG[0];
+  if(typeof Chart==='undefined'){ const l=L[L.length-1]; if(latEl)latEl.textContent=l.w+' kg (chart unavailable offline)'; return; }
+  const last=L[L.length-1];
+  const first=L[0];
   const diff=+(last.w-first.w).toFixed(1);
   if(latEl)latEl.innerHTML=`<span style="font-family:var(--fm);font-size:20px;color:var(--text);font-weight:600">${last.w} kg</span>  ·  ${diff>0?'+':''}${diff} kg since ${_fmtShort(first.date)}`;
   if(bwChart){bwChart.destroy();bwChart=null;}
-  const maData=BW_LOG.map((_,i)=>{
-    const win=BW_LOG.slice(Math.max(0,i-3),i+4);
+  const maData=L.map((_,i)=>{
+    const win=L.slice(Math.max(0,i-3),i+4);
     return +(win.reduce((s,e)=>s+e.w,0)/win.length).toFixed(2);
   });
   bwChart=new Chart(cvs,{
     type:'line',
     data:{
-      labels:BW_LOG.map(e=>e.date.slice(5)),
+      labels:L.map(e=>e.date.slice(5)),
       datasets:[
-        {data:BW_LOG.map(e=>e.w),borderColor:'#3b82f6',backgroundColor:'#3b82f615',borderWidth:2,pointRadius:3,pointBackgroundColor:'#3b82f6',fill:true,tension:0.3,label:'Weight'},
+        {data:L.map(e=>e.w),borderColor:'#3b82f6',backgroundColor:'#3b82f615',borderWidth:2,pointRadius:3,pointBackgroundColor:'#3b82f6',fill:true,tension:0.3,label:'Weight'},
         {data:maData,borderColor:'#f59e0b',backgroundColor:'transparent',borderWidth:1.5,pointRadius:0,borderDash:[4,3],tension:0.3,label:'Trend'}
       ]
     },
@@ -6728,6 +6926,7 @@ function renderProfile() {
   }
 
   // Settings — short values
+  { const ra=document.getElementById('profile-rest-short'); if(ra) ra.textContent=_raOn()?'On':'Off'; }
   { const pl=document.getElementById('profile-place-short'); if(pl) pl.textContent=_atHome()?'Home · '+_homeGear().length+' items':'Gym'; }
   { const ab=document.getElementById('admin-block'); if(ab){ ab.style.display=_isAdmin()?'':'none'; const wn=(PEOPLE||[]).filter(x=>x.status==='waiting').length, ae=document.getElementById('profile-admin-short'); ae.textContent=!PEOPLE?'—':wn?wn+' waiting':PEOPLE.length+' in total'; ae.style.color=wn?'var(--amber)':''; } }
   { const lb=_lsGet('tr-last-backup',null), be=document.getElementById('profile-backup-short'); if(be) be.textContent=lb?'last '+_fmtShort(lb):'never'; }
